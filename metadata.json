@@ -1,0 +1,6 @@
+{
+  "name": "Atria FacilityCare — Maintenance OS",
+  "description": "Institutional repair, maintenance, service, and replacement workflow management platform for Atria Institute of Technology, Bengaluru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
