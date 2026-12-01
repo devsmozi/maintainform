@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   BarChart3,
   Building2,
   ClipboardList,
+  FileClock,
   LogOut,
   PlusCircle,
+  ReceiptText,
   ShieldCheck,
   SlidersHorizontal,
   UserCog,
@@ -23,6 +25,7 @@ export default function Sidebar({
   mobileOpen,
   onCloseMobile
 }) {
+  const [crestError, setCrestError] = useState(false);
   const roleMeta = ROLES[currentUser.role] || ROLES.STAFF;
 
   // Navigation items stay strictly in Sidebar; Profile lives solely at the bottom of the Sidebar.
@@ -33,6 +36,7 @@ export default function Sidebar({
           { id: 'ANALYTICS', label: 'Analytics', Icon: BarChart3 },
           { id: 'USERS', label: 'Users & Roles', Icon: ShieldCheck },
           { id: 'TICKETS', label: 'Requisitions', Icon: ClipboardList },
+          { id: 'AUDIT', label: 'Audit Log', Icon: FileClock },
           { id: 'SETTINGS', label: 'Project & UI Settings', Icon: SlidersHorizontal }
         ];
       case 'PRINCIPAL':
@@ -48,10 +52,14 @@ export default function Sidebar({
         return [
           { id: 'OVERVIEW', label: 'Facility Queue', Icon: Wrench, badge: pendingCount }
         ];
+      case 'ACCOUNTS':
+        return [
+          { id: 'OVERVIEW', label: 'Accounts & Bills', Icon: ReceiptText, badge: pendingCount }
+        ];
       case 'STAFF':
       default:
         return [
-          { id: 'OVERVIEW', label: 'My Requisitions', Icon: ClipboardList },
+          { id: 'OVERVIEW', label: 'My Requisitions', Icon: ClipboardList, badge: pendingCount },
           { id: 'NEW_REQUEST', label: 'Raise Requisition', Icon: PlusCircle }
         ];
     }
@@ -72,16 +80,26 @@ export default function Sidebar({
       )}
 
       <aside className={`sidebar no-print ${mobileOpen ? 'open' : ''}`}>
-        {/* Brand */}
+        {/* Brand with Atria Crest */}
         <div className="brand">
           <div className="logo" aria-hidden="true">
-            <Building2 size={20} />
+            {!crestError ? (
+              <img
+                src="/assets/aistudio/images_76d398c1.png"
+                alt="Atria Institute of Technology"
+                referrerPolicy="no-referrer"
+                onError={() => setCrestError(true)}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 3 }}
+              />
+            ) : (
+              <Building2 size={20} />
+            )}
           </div>
           <div style={{ minWidth: 0 }}>
             <h1 style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {settings?.portalName || 'Atria FacilityCare'}
             </h1>
-            <span>{settings?.campusTagline || 'AIT Bengaluru'}</span>
+            <span>{settings?.campusTagline || 'Hebbal, Anandanagar · Bengaluru'}</span>
           </div>
         </div>
 
@@ -108,17 +126,7 @@ export default function Sidebar({
                   {item.label}
                 </span>
                 {item.badge > 0 && (
-                  <span
-                    className="tabular-nums"
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: '2px 7px',
-                      borderRadius: 6,
-                      background: 'rgba(220, 38, 38, 0.14)',
-                      color: '#dc2626'
-                    }}
-                  >
+                  <span className="nav-badge-3d tabular-nums">
                     {item.badge}
                   </span>
                 )}
@@ -149,16 +157,7 @@ export default function Sidebar({
               <div className="profile-role-badge">
                 {roleMeta.label} · <span className="mono">{currentUser.employeeId}</span>
               </div>
-              <div
-                style={{
-                  fontSize: 11,
-                  color: 'var(--muted)',
-                  marginTop: 1,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis'
-                }}
-              >
+              <div className="profile-dept-text">
                 {currentUser.department}
               </div>
             </div>
@@ -179,8 +178,7 @@ export default function Sidebar({
             </button>
             <button
               type="button"
-              className="profile-pill-btn"
-              style={{ color: '#dc2626' }}
+              className="profile-pill-btn logout"
               onClick={onLogout}
             >
               <LogOut size={13} aria-hidden="true" />

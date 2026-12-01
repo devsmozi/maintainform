@@ -2,9 +2,10 @@ import {
   readStore,
   writeStore,
   sanitizeUser,
-  sanitizeAvatarUrl,
+  sanitizeImageDataUrl,
   hashPassword,
-  verifyPassword
+  verifyPassword,
+  appendAuditLog
 } from '../store/db.js';
 import {
   signSessionToken,
@@ -12,8 +13,8 @@ import {
   clearSessionCookie
 } from '../middleware/auth.js';
 
-export function registerStaff(req, res) {
-  const store = readStore();
+export async function registerStaff(req, res) {
+  const store = await readStore();
   if (store.settings.allowStaffRegistration === false) {
     return res.status(403).json({
       success: false,
@@ -77,7 +78,14 @@ export function registerStaff(req, res) {
   };
 
   store.users.unshift(newUser);
-  writeStore(store);
+  appendAuditLog(store, {
+    actor: `${cleanName} (${normalizedId})`,
+    role: 'STAFF',
+    action: 'Staff Self-Registered',
+    target: normalizedId,
+    detail: `Department: ${cleanDept}`
+  });
+  await writeStore(store);
 
   return res.status(201).json({
     success: true,
@@ -85,7 +93,7 @@ export function registerStaff(req, res) {
   });
 }
 
-export function login(req, res) {
+export async function login(req, res) {
   const { employeeId, password } = req.body || {};
   const normalizedId = String(employeeId || '').trim().toUpperCase();
   const rawPassword = String(password || '');
@@ -97,7 +105,7 @@ export function login(req, res) {
     });
   }
 
-  const store = readStore();
+  const store = await readStore();
   const user = store.users.find((u) => u.employeeId.toUpperCase() === normalizedId);
 
   if (!user || !verifyPassword(rawPassword, user.passwordHash)) {
@@ -124,11 +132,46 @@ export function login(req, res) {
   });
 }
 
-export function openAdminPortal(req, res) {
-  const store = readStore();
+export async function openAdminPortal(req, res) {
+  const store = await readStore();
+  if (store.settings.allowQuickAdminPortal === false) {
+    return res.status(403).json({
+      success: false,
+      message: 'Quick Admin Portal entry is locked. Sign in with an Admin Employee ID & Password.'
+    });
+  }
+
+  const pinHash = store.security?.adminPortalPinHash || '';
+  if (pinHash) {
+    const providedPin = String(req.body?.pin || '').trim();
+    if (!providedPin) {
+      return res.status(401).json({
+        success: false,
+        requiresPin: true,
+        message: 'Admin Portal PIN required.'
+      });
+    }
+    if (!verifyPassword(providedPin, pinHash)) {
+      return res.status(401).json({
+        success: false,
+        requiresPin: true,
+        message: 'Incorrect Admin Portal PIN.'
+      });
+    }
+  }
+
   const adminUser = { ...store.adminProfile };
   const token = signSessionToken(adminUser);
   setSessionCookie(res, req, token);
+
+  appendAuditLog(store, {
+    actor: adminUser.name,
+    role: 'ADMIN',
+    action: 'Admin Portal Session Opened',
+    target: adminUser.employeeId,
+    detail: pinHash ? 'Verified with Admin Portal PIN' : 'Direct portal entry'
+  });
+  await writeStore(store);
 
   return res.json({
     success: true,
@@ -149,7 +192,7 @@ export function getMe(req, res) {
   });
 }
 
-export function updateProfile(req, res) {
+export async function updateProfile(req, res) {
   const { name, mobile, email, password, avatarUrl } = req.body || {};
   const cleanName = String(name || '').trim();
 
@@ -172,7 +215,7 @@ export function updateProfile(req, res) {
     if (avatarUrl === '' || avatarUrl === null) {
       nextAvatar = '';
     } else {
-      const sanitized = sanitizeAvatarUrl(avatarUrl);
+      const sanitized = sanitizeImageDataUrl(avatarUrl);
       if (!sanitized) {
         return res.status(400).json({
           success: false,
@@ -183,7 +226,7 @@ export function updateProfile(req, res) {
     }
   }
 
-  const store = readStore();
+  const store = await readStore();
 
   if (req.user.isDirectAdmin) {
     const updatedAdmin = {
@@ -194,7 +237,7 @@ export function updateProfile(req, res) {
       ...(nextAvatar !== undefined ? { avatarUrl: nextAvatar } : {})
     };
     store.adminProfile = updatedAdmin;
-    writeStore(store);
+    await writeStore(store);
 
     return res.json({
       success: true,
@@ -221,7 +264,7 @@ export function updateProfile(req, res) {
   };
 
   store.users[idx] = updated;
-  writeStore(store);
+  await writeStore(store);
 
   return res.json({
     success: true,

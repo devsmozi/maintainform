@@ -1,28 +1,52 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   CheckCircle2,
   ClipboardList,
   Clock,
+  FileDown,
   GraduationCap,
-  Printer,
+  IndianRupee,
+  Phone,
   Search,
   Wrench
 } from 'lucide-react';
-import { DEPARTMENTS } from '../data/initialData';
+import { DEPARTMENTS, getTicketAgeHours, parseCostAmount } from '../data/initialData';
+import CampusContactsSection from '../components/CampusContactsSection';
+
+function sanitizeTel(phone) {
+  const digits = String(phone || '').replace(/[^+\d]/g, '');
+  return digits.length >= 3 ? `tel:${digits}` : '';
+}
 
 export default function PrincipalDashboard({
+  currentUser,
+  settings,
+  contactsData,
   tickets,
   onOpenTicket,
-  onOpenPrint
+  onDownloadPdf
 }) {
   const [selectedDept, setSelectedDept] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [selectedPriority, setSelectedPriority] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
+  const activeDepartments = settings?.departments?.length ? settings.departments : DEPARTMENTS;
+
   const awaitingPrincipal = useMemo(() => {
     return tickets.filter((t) => t.status === 'HOD Approved - Sent to Principal');
+  }, [tickets]);
+
+  const escalatedUrgency = useMemo(() => {
+    return tickets.filter(
+      (t) =>
+        t.priority === 'Urgency' &&
+        t.status !== 'Resolved' &&
+        !String(t.status || '').startsWith('Rejected') &&
+        getTicketAgeHours(t) > 24
+    );
   }, [tickets]);
 
   const stats = useMemo(() => {
@@ -36,31 +60,36 @@ export default function PrincipalDashboard({
     const wip = tickets.filter((t) => t.status === 'Work in Progress').length;
     const resolved = tickets.filter((t) => t.status === 'Resolved').length;
     const resolutionRate = total > 0 ? Math.round((resolved / total) * 100) : 0;
-    return { total, hodPending, facilityQueue, wip, resolved, resolutionRate };
+
+    const estimatedTotal = tickets.reduce((s, t) => s + parseCostAmount(t.facilityAction?.approximateCost), 0);
+    const disbursedTotal = tickets.reduce((s, t) => s + parseCostAmount(t.disbursementAction?.amount), 0);
+    return { total, hodPending, facilityQueue, wip, resolved, resolutionRate, estimatedTotal, disbursedTotal };
   }, [tickets]);
 
   const deptAnalytics = useMemo(() => {
-    return DEPARTMENTS.map((dept) => {
-      const deptTickets = tickets.filter((t) => t.department === dept);
-      const resolved = deptTickets.filter((t) => t.status === 'Resolved').length;
-      const active = deptTickets.filter(
-        (t) => t.status !== 'Resolved' && !String(t.status || '').startsWith('Rejected')
-      ).length;
-      return {
-        dept,
-        shortName: dept
-          .replace('Engineering', 'Engg.')
-          .replace('Artificial Intelligence & Machine Learning', 'AI & ML')
-          .replace('Master of Business Administration (MBA)', 'MBA')
-          .replace('Master of Computer Applications (MCA)', 'MCA')
-          .replace('Administration & Central Library', 'Admin & Library')
-          .replace('Campus Hostel & Estate Maintenance', 'Hostel & Estate'),
-        total: deptTickets.length,
-        resolved,
-        active
-      };
-    }).sort((a, b) => b.total - a.total);
-  }, [tickets]);
+    return activeDepartments
+      .map((dept) => {
+        const deptTickets = tickets.filter((t) => t.department === dept);
+        const resolved = deptTickets.filter((t) => t.status === 'Resolved').length;
+        const active = deptTickets.filter(
+          (t) => t.status !== 'Resolved' && !String(t.status || '').startsWith('Rejected')
+        ).length;
+        return {
+          dept,
+          shortName: dept
+            .replace('Engineering', 'Engg.')
+            .replace('Artificial Intelligence & Machine Learning', 'AI & ML')
+            .replace('Master of Business Administration (MBA)', 'MBA')
+            .replace('Master of Computer Applications (MCA)', 'MCA')
+            .replace('Administration & Central Library', 'Admin & Library')
+            .replace('Campus Hostel & Estate Maintenance', 'Hostel & Estate'),
+          total: deptTickets.length,
+          resolved,
+          active
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+  }, [activeDepartments, tickets]);
 
   const maxDeptCount = Math.max(1, ...deptAnalytics.map((d) => d.total));
 
@@ -108,9 +137,60 @@ export default function PrincipalDashboard({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {/* Executive Cost & Urgency Escalation Strip */}
+      <div
+        className="card"
+        style={{
+          padding: '12px 18px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+            <IndianRupee size={15} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+            Estimated Cost:{' '}
+            <strong className="tabular-nums" style={{ color: 'var(--primary)' }}>
+              Rs. {stats.estimatedTotal.toLocaleString('en-IN')}
+            </strong>
+          </span>
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+            Disbursed / Cleared:{' '}
+            <strong className="tabular-nums" style={{ color: '#15803d' }}>
+              Rs. {stats.disbursedTotal.toLocaleString('en-IN')}
+            </strong>
+          </span>
+        </div>
+
+        {escalatedUrgency.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setSelectedPriority(selectedPriority === 'Urgency' ? 'ALL' : 'Urgency')}
+            style={{
+              border: '1px solid rgba(220, 38, 38, 0.35)',
+              background: 'rgba(220, 38, 38, 0.1)',
+              color: '#dc2626',
+              borderRadius: 9,
+              padding: '5px 12px',
+              fontSize: 12,
+              fontWeight: 700,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6
+            }}
+            className="tabular-nums"
+          >
+            <AlertTriangle size={14} aria-hidden="true" />
+            {escalatedUrgency.length} Urgency Order{escalatedUrgency.length > 1 ? 's' : ''} Open &gt;24h
+          </button>
+        )}
+      </div>
 
       {/* KPI Stat Filter Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
+      <div className="grid-cards-kpi">
         {statCards.map((st) => {
           const IconComp = st.Icon;
           const active = selectedStatus === st.key;
@@ -142,7 +222,7 @@ export default function PrincipalDashboard({
             background: 'var(--primary-soft)'
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
             <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: 'var(--ink)' }}>
               Awaiting Executive Sanction ({awaitingPrincipal.length})
             </h3>
@@ -151,7 +231,7 @@ export default function PrincipalDashboard({
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 12 }}>
             {awaitingPrincipal.map((t) => (
               <div
                 key={t.id}
@@ -180,15 +260,29 @@ export default function PrincipalDashboard({
                     {t.department} · {t.items?.[0]?.location}
                   </div>
                   {t.hodAction?.remarks && (
-                    <div style={{ fontSize: 11.5, color: '#475569', marginTop: 6 }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 6 }}>
                       HOD Note: {t.hodAction.remarks}
+                    </div>
+                  )}
+                  {sanitizeTel(t.requesterMobile) && (
+                    <div style={{ marginTop: 6 }}>
+                      <a href={sanitizeTel(t.requesterMobile)} className="btn small secondary" style={{ fontSize: 11 }}>
+                        <Phone size={11} aria-hidden="true" />
+                        <span className="tabular-nums">{t.requesterMobile}</span>
+                      </a>
                     </div>
                   )}
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                  <button type="button" className="btn small secondary" onClick={() => onOpenPrint(t)} aria-label={`Print ${t.id}`}>
-                    <Printer size={13} aria-hidden="true" />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn small secondary"
+                    onClick={() => onDownloadPdf && onDownloadPdf(t)}
+                    aria-label={`Save PDF for ${t.id}`}
+                  >
+                    <FileDown size={13} aria-hidden="true" />
+                    Save PDF
                   </button>
                   <button type="button" className="btn small" onClick={() => onOpenTicket(t)}>
                     Review &amp; Sanction
@@ -201,8 +295,7 @@ export default function PrincipalDashboard({
       )}
 
       {/* Charts Row: Department Load Bar Chart + Pipeline & Urgency Breakdown */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18 }}>
-        {/* Departmental Load Chart */}
+      <div className="grid-cards-auto">
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -212,11 +305,7 @@ export default function PrincipalDashboard({
               </h3>
             </div>
             {selectedDept !== 'ALL' && (
-              <button
-                type="button"
-                className="btn small secondary"
-                onClick={() => setSelectedDept('ALL')}
-              >
+              <button type="button" className="btn small secondary" onClick={() => setSelectedDept('ALL')}>
                 Clear Filter
               </button>
             )}
@@ -259,13 +348,7 @@ export default function PrincipalDashboard({
                         overflow: 'hidden'
                       }}
                     >
-                      <div
-                        style={{
-                          width: `${resolvedPct}%`,
-                          height: '100%',
-                          background: '#15803d'
-                        }}
-                      />
+                      <div style={{ width: `${resolvedPct}%`, height: '100%', background: '#15803d' }} />
                     </div>
                   </div>
                 </button>
@@ -274,7 +357,6 @@ export default function PrincipalDashboard({
           </div>
         </div>
 
-        {/* Institutional Pipeline & Urgency Card */}
         <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 18 }}>
           <div>
             <h3 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 800, color: 'var(--ink)' }}>
@@ -369,7 +451,7 @@ export default function PrincipalDashboard({
             </h3>
           </div>
 
-          <div style={{ position: 'relative', width: 260 }}>
+          <div className="search-field">
             <input
               type="text"
               className="input"
@@ -396,64 +478,103 @@ export default function PrincipalDashboard({
         {filteredTickets.length === 0 ? (
           <div className="empty">No campus requisitions match the active chart or status filter.</div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead>
-                <tr style={{ background: 'var(--table-head)', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>TICKET</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>DEPARTMENT</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>PARTICULARS</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>STATUS</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>DATE</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)', textAlign: 'right' }}>ACTION</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTickets.map((t) => (
-                  <tr key={t.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                    <td style={{ padding: '12px 16px' }}>
-                      <div className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
-                        {t.id}
-                      </div>
-                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.priority}</div>
-                    </td>
-                    <td style={{ padding: '12px 16px', fontSize: 12, fontWeight: 600 }}>
-                      {t.department}
-                    </td>
-                    <td style={{ padding: '12px 16px' }}>
-                      <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{t.items?.[0]?.particulars}</div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t.items?.[0]?.location}</div>
-                    </td>
-                    <td style={{ padding: '12px 16px' }}>
-                      <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
-                        {t.status}
-                      </span>
-                    </td>
-                    <td style={{ padding: '12px 16px', color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
-                      {t.date}
-                    </td>
-                    <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: 6 }}>
-                        <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
-                          {t.status === 'HOD Approved - Sent to Principal' ? 'Sanction' : 'View'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn small secondary"
-                          onClick={() => onOpenPrint(t)}
-                          aria-label={`Print official slip for ${t.id}`}
-                        >
-                          <Printer size={13} aria-hidden="true" />
-                        </button>
-                      </div>
-                    </td>
+          <>
+            <div className="desktop-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>TICKET</th>
+                    <th>DEPARTMENT</th>
+                    <th>PARTICULARS</th>
+                    <th>STATUS</th>
+                    <th>DATE</th>
+                    <th style={{ textAlign: 'right' }}>ACTION</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {filteredTickets.map((t) => (
+                    <tr key={t.id}>
+                      <td>
+                        <div className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
+                          {t.id}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.priority}</div>
+                      </td>
+                      <td style={{ fontSize: 12, fontWeight: 600 }}>{t.department}</td>
+                      <td>
+                        <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{t.items?.[0]?.particulars}</div>
+                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t.items?.[0]?.location}</div>
+                      </td>
+                      <td>
+                        <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
+                          {t.status}
+                        </span>
+                      </td>
+                      <td style={{ color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
+                        {t.date}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                          <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
+                            {t.status === 'HOD Approved - Sent to Principal' ? 'Sanction' : 'View'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn small secondary"
+                            onClick={() => onDownloadPdf && onDownloadPdf(t)}
+                            aria-label={`Save PDF for ${t.id}`}
+                          >
+                            <FileDown size={13} aria-hidden="true" />
+                            Save PDF
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mobile-ticket-list">
+              {filteredTickets.map((t) => (
+                <div key={t.id} className="mobile-ticket-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
+                      {t.id}
+                    </span>
+                    <span className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                      {t.date}
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{t.items?.[0]?.particulars}</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    {t.department} · {t.items?.[0]?.location}
+                  </div>
+                  <div>
+                    <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
+                      {t.status}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                    <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
+                      {t.status === 'HOD Approved - Sent to Principal' ? 'Sanction' : 'View'}
+                    </button>
+                    <button type="button" className="btn small secondary" onClick={() => onDownloadPdf && onDownloadPdf(t)}>
+                      Save PDF
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
+
+      <CampusContactsSection
+        contactsData={contactsData}
+        currentUser={currentUser}
+        settings={settings}
+      />
     </div>
   );
 }

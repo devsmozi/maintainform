@@ -1,0 +1,16 @@
+{
+  "name": "atria-facilitycare-backend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Express + MongoDB REST API for Atria FacilityCare",
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "mongoose": "^8.15.0"
+  }
+}

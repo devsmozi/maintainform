@@ -1,11 +1,14 @@
 node_modules/
 build/
 dist/
+frontend/dist/
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+!backend/.env.example
+!frontend/.env.example
 backend/data/store.json
 backend/data/*.tmp
 

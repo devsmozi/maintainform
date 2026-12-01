@@ -1,4 +1,5 @@
 let inMemoryToken = null;
+const API_BASE = String(import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 export function setAuthToken(token) {
   inMemoryToken = token || null;
@@ -15,7 +16,8 @@ async function request(path, options = {}) {
     ...(options.headers || {})
   };
 
-  const res = await fetch(path, {
+  const url = API_BASE && path.startsWith('/') ? `${API_BASE}${path}` : path;
+  const res = await fetch(url, {
     ...options,
     headers,
     credentials: 'same-origin'
@@ -25,6 +27,7 @@ async function request(path, options = {}) {
   if (!res.ok) {
     const err = new Error(data.message || `Request failed (${res.status})`);
     err.status = res.status;
+    err.requiresPin = Boolean(data.requiresPin);
     throw err;
   }
   return data;
@@ -42,6 +45,7 @@ export const api = {
     request('/api/settings/reset', {
       method: 'POST'
     }),
+  getContacts: () => request('/api/contacts'),
 
   restoreSession: () => request('/api/auth/me'),
   login: (employeeId, password) =>
@@ -54,9 +58,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
-  openAdminPortal: () =>
+  openAdminPortal: (pin) =>
     request('/api/auth/admin-portal', {
-      method: 'POST'
+      method: 'POST',
+      body: JSON.stringify(pin ? { pin } : {})
     }),
   logout: () =>
     request('/api/auth/logout', {
@@ -80,6 +85,11 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload)
     }),
+  hodBulkApprove: (payload) =>
+    request('/api/tickets/hod-bulk-approve', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
   principalDecision: (id, payload) =>
     request(`/api/tickets/${encodeURIComponent(id)}/principal-decision`, {
       method: 'PATCH',
@@ -90,12 +100,38 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload)
     }),
+  verifyTicket: (id, payload) =>
+    request(`/api/tickets/${encodeURIComponent(id)}/verify`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
+  accountsDisbursement: (id, payload) =>
+    request(`/api/tickets/${encodeURIComponent(id)}/accounts-disbursement`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
   deleteTicket: (id) =>
     request(`/api/tickets/${encodeURIComponent(id)}`, {
       method: 'DELETE'
     }),
 
-  // Admin Users & Analytics
+  // Facility Preventive Schedules
+  listSchedules: () => request('/api/facility/schedules'),
+  createSchedule: (payload) =>
+    request('/api/facility/schedules', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  triggerSchedule: (id) =>
+    request(`/api/facility/schedules/${encodeURIComponent(id)}/trigger`, {
+      method: 'POST'
+    }),
+  deleteSchedule: (id) =>
+    request(`/api/facility/schedules/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+
+  // Admin Users, Analytics, Audit Logs & Snapshot
   getAnalytics: () => request('/api/analytics'),
   listUsers: () => request('/api/admin/users'),
   createUser: (payload) =>
@@ -111,5 +147,7 @@ export const api = {
   deleteUser: (employeeId) =>
     request(`/api/admin/users/${encodeURIComponent(employeeId)}`, {
       method: 'DELETE'
-    })
+    }),
+  listAuditLogs: () => request('/api/admin/audit-logs'),
+  exportSnapshot: () => request('/api/admin/snapshot')
 };

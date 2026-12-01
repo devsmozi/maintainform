@@ -1,113 +1,169 @@
-# Atria FacilityCare — Campus Maintenance Requisition & Workflow System
+# Atria FacilityCare — Campus Maintenance Requisition OS
 
-Full-stack institutional maintenance requisition and approval platform for **Atria Institute of Technology, Anandanagar, Bengaluru**, organized with separated `frontend/` (React + Vite) and `backend/` (Express REST API) directories.
+Full-stack digital maintenance requisition, multi-role approval, accounts verification, preventive scheduling, campus contact directory, and analytics platform built for **Atria Institute of Technology (Hebbal, Anandanagar, Bengaluru – 560 024)**.
 
 ---
 
-## Project Architecture
+## Clean Folder Structure
+
+Frontend and backend live in cleanly separated standalone directories (`frontend/` and `backend/`), backed by **MongoDB** (inspectable live in **MongoDB Compass**):
 
 ```text
-├── frontend/                  # React 19 + Vite client application
+├── backend/                          # Standalone Express + Mongoose API
+│   ├── .env.example                  # Backend environment template (PORT, MONGODB_URI)
+│   ├── package.json                  # Backend dependencies (express, mongoose, dotenv)
+│   ├── server.js                     # Standalone API entry point (Port 5000)
+│   ├── app.js                        # Express router & API middleware
+│   ├── config/
+│   │   └── database.js               # MongoDB connection & automatic JSON-to-Mongo migration
+│   ├── models/                       # Mongoose schemas (MongoDB Compass collections)
+│   │   ├── User.js                   # collection: users
+│   │   ├── Ticket.js                 # collection: tickets
+│   │   ├── PreventiveSchedule.js     # collection: preventive_schedules
+│   │   ├── AuditLog.js               # collection: audit_logs
+│   │   └── SystemConfig.js           # collection: system_configs
+│   ├── middleware/
+│   │   └── auth.js                   # Bearer token + HttpOnly cookie auth & RBAC guards
+│   ├── store/
+│   │   └── db.js                     # Unified MongoDB + fallback JSON datastore
+│   ├── controllers/                  # Business logic per domain
+│   └── routes/                       # REST route definitions
+│
+├── frontend/                         # Standalone React + Vite + Tailwind UI
+│   ├── .env.example                  # Optional VITE_API_URL template
+│   ├── package.json                  # Frontend dependencies (react, vite, lucide-react, jspdf, motion)
+│   ├── vite.config.ts                # Vite config (Port 5173, proxies /api -> http://localhost:5000)
+│   ├── tsconfig.json
 │   ├── index.html
-│   ├── public/assets/aistudio/
+│   ├── public/assets/                # Atria campus photos & crest logos
 │   └── src/
-│       ├── components/        # AuthPage, Sidebar, Navbar, Modals, AtriaFormSlip, ProfileSettings
-│       ├── dashboards/        # Staff, HOD, Principal, FacilitySupervisor, Admin dashboards
-│       ├── data/              # Institutional departments, categories, priority levels, roles
-│       ├── services/          # API client (in-memory Bearer token + httpOnly cookie session)
-│       ├── styles/            # Tailwind CSS + motion/reduced-motion & print stylesheet
+│       ├── main.jsx
 │       ├── App.jsx
-│       └── main.jsx
-├── backend/                   # Express REST API & role-based access control
-│   ├── app.js                 # Express router, security headers, API error handlers
-│   ├── controllers/           # authController, adminController, ticketController, analyticsController
-│   ├── middleware/            # HMAC-SHA256 session tokens, requireAuth, requireRoles, authRateLimit
-│   ├── routes/                # /api/auth, /api/admin, /api/tickets, /api/analytics
-│   ├── store/                 # Atomic JSON store + scrypt password hashing (backend/data/store.json)
-│   └── data/                  # Persistent runtime store directory
-├── server.ts                  # Unified Express + Vite dev/production HTTP server (Port 3000)
-├── vite.config.ts             # Vite build configuration targeting frontend/ -> dist/
-├── tsconfig.json
-├── .env.example
-└── package.json
+│       ├── services/api.js           # API client
+│       ├── data/initialData.js       # Department, role & SLA constants
+│       ├── styles/global.css         # Responsive layouts, dark mode & print styles
+│       ├── utils/                    # Client-side PDF export & isolated print helper
+│       ├── components/               # AuthPage, Navbar, Sidebar, Contacts, Slip, Modals
+│       └── dashboards/               # Staff, HOD, Principal, Facility, Accounts, Admin
+│
+├── package.json                      # Root scripts (for optional single-command run)
+├── server.ts                         # Combined dev/prod server (Port 3000)
+├── vite.config.ts                    # Root Vite config pointing to frontend/
+└── README.md
 ```
 
 ---
 
-## Role Workflow & Access Control
+## Run Locally in VS Code with MongoDB Compass
 
-1. **Staff Registration & Sign In**
-   - Users register with their **Employee ID**, **Full Name**, **Department**, **Mobile Number**, and **Password**.
-   - Self-registration always assigns `STAFF`.
-2. **2-Click Admin Portal**
-   - Clicking the Atria Institute logo **twice** on the sign-in screen opens the **Admin Portal** (`POST /api/auth/admin-portal`).
-   - The System Administrator can directly create **HOD**, **Principal**, **Facility Supervisor**, **Staff**, or **Admin** accounts with a role selector, reassign user roles, suspend/authorize accounts, reset passwords, delete accounts/tickets, and monitor all departments via interactive charts.
-3. **Maintenance Requisition Pipeline**
-   - **Staff** fills out a maintenance requisition, previews the **exact institutional slip (`AtriaFormSlip`)** before submission, and submits it to their department **HOD** (`Submitted to HOD`).
-   - **Department HOD** monitors department cases and either **Approves** (routing to **Facility Supervisor** or **Principal**) or **Rejects** (reason optional).
-   - **Principal** monitors all departments via charts, sanctions/declines requests forwarded by HODs, and can issue **Direct Facility Work Orders** (`Direct Request to Facility`).
-   - **Facility Supervisor** transitions dispatched orders to **Work in Progress** and marks them **Resolved** upon completion.
+### 1. Prerequisites
+Install these tools on your computer before starting:
+1. **Node.js** (v20 LTS or newer) — verify with `node -v` and `npm -v`.
+2. **VS Code** — open the downloaded & extracted project folder (`File -> Open Folder...`).
+3. **MongoDB Community Server** + **MongoDB Compass** (MongoDB Compass usually bundles or connects to local `mongod` on port `27017`).
 
----
-
-## API Endpoints
-
-| Method | Endpoint | Access | Purpose |
-| --- | --- | --- | --- |
-| `GET` | `/api/health` | Public | Server health check |
-| `GET` | `/api/meta` | Public | Departments, categories, priorities, roles |
-| `POST` | `/api/auth/register` | Public | Register a `STAFF` account |
-| `POST` | `/api/auth/login` | Public | Authenticate with Employee ID & password |
-| `POST` | `/api/auth/admin-portal` | Public | Open Admin Portal session |
-| `POST` | `/api/auth/logout` | Authenticated | Clear session cookie |
-| `GET` | `/api/auth/me` | Authenticated | Restore active user session |
-| `PATCH` | `/api/auth/profile` | Authenticated | Update name, contact info, or password |
-| `GET` | `/api/admin/users` | `ADMIN` | List registered accounts |
-| `POST` | `/api/admin/users` | `ADMIN` | Create an account with an assigned role |
-| `PATCH` | `/api/admin/users/:employeeId` | `ADMIN` | Update role, access status, or password |
-| `DELETE` | `/api/admin/users/:employeeId` | `ADMIN` | Delete a user account |
-| `GET` | `/api/tickets` | Authenticated | List role-scoped requisitions |
-| `POST` | `/api/tickets` | `STAFF`, `PRINCIPAL`, `ADMIN` | Submit requisition or executive direct order |
-| `PATCH` | `/api/tickets/:id/hod-decision` | `HOD`, `ADMIN` | Approve/route or reject department ticket |
-| `PATCH` | `/api/tickets/:id/principal-decision` | `PRINCIPAL`, `ADMIN` | Sanction or decline escalated ticket |
-| `PATCH` | `/api/tickets/:id/facility-status` | `FACILITY_SUPERVISOR`, `ADMIN` | Mark `Work in Progress` or `Resolved` |
-| `DELETE` | `/api/tickets/:id` | `ADMIN` | Delete a requisition record |
-| `GET` | `/api/analytics` | `PRINCIPAL`, `ADMIN` | Aggregated campus & department metrics |
-| `GET` | `/api/settings` | Public | Fetch institutional branding, UI theme & lists |
-| `PATCH` | `/api/settings` | `ADMIN` | Update project branding, UI theme, density, lists |
-| `POST` | `/api/settings/reset` | `ADMIN` | Restore default project & UI settings |
+### 2. Set Up MongoDB Compass
+1. Ensure the MongoDB local service is running on your machine (Windows Services: `MongoDB Server`, or macOS: `brew services start mongodb-community`).
+2. Open **MongoDB Compass**.
+3. Click **New Connection** and connect to:
+   ```text
+   mongodb://127.0.0.1:27017
+   ```
+4. Once connected, your app will automatically create and populate the **`atria_facilitycare`** database and its collections (`users`, `tickets`, `preventive_schedules`, `audit_logs`, `system_configs`) as soon as the backend starts!
 
 ---
 
-## Environment Variables
+### 3. Option A — Run Frontend & Backend Separately (Recommended for VS Code)
 
-Copy `.env.example` to `.env` if customizing deployment settings:
+Open **two terminals** inside VS Code (`Ctrl + `` ` or `Terminal -> New Terminal`):
 
+#### Terminal 1 — Start the Backend (`backend/`)
+```bash
+cd backend
+cp .env.example .env
+```
+Open `backend/.env` and set your MongoDB Compass URI:
 ```env
-PORT=3000
-SESSION_SECRET=replace-with-a-random-32-byte-secret
+PORT=5000
+MONGODB_URI=mongodb://127.0.0.1:27017/atria_facilitycare
+FRONTEND_ORIGIN=http://localhost:5173
 NODE_ENV=development
 ```
+*(On Windows Command Prompt, use `copy .env.example .env` instead of `cp`.)*
 
-When `SESSION_SECRET` is omitted locally, the backend generates a cryptographically random 32-byte key at startup.
+Install dependencies and start the backend API:
+```bash
+npm install
+npm run dev
+```
+You should see:
+`[DB] Connected to MongoDB (atria_facilitycare)`
+`Atria FacilityCare Backend API running at http://localhost:5000`
+
+#### Terminal 2 — Start the Frontend (`frontend/`)
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Vite starts the React app at:
+```text
+http://localhost:5173
+```
+All `/api/*` calls are automatically proxied from `http://localhost:5173` to `http://localhost:5000`.
 
 ---
 
-## Local Development & Production Deployment
+### 4. Option B — Run Both Together in One Terminal (Root)
+
+If you prefer a single terminal from the root folder:
+1. Create a root `.env` file (`cp .env.example .env`) and set:
+   ```env
+   PORT=3000
+   MONGODB_URI=mongodb://127.0.0.1:27017/atria_facilitycare
+   NODE_ENV=development
+   ```
+2. Install & start:
+   ```bash
+   npm install
+   npm run dev
+   ```
+3. Open `http://localhost:3000` in your browser.
+
+---
+
+## Inspecting Data in MongoDB Compass
+
+After starting the backend and creating an account or requisition in the browser:
+1. Go to **MongoDB Compass** and click the **Refresh** icon next to Databases.
+2. Open **`atria_facilitycare`** to inspect live documents across:
+   - `users` — Staff, HOD, Principal, Facility Supervisor, Accounts & Admin accounts
+   - `tickets` — Requisitions, approvals, cost estimates, vouchers & disbursements
+   - `preventive_schedules` — Recurring campus maintenance schedules
+   - `audit_logs` — Timestamped security & workflow actions
+   - `system_configs` — Portal branding, UI settings, support contact desks, departments & categories
+
+*(Note: If you previously had records in `backend/data/store.json`, the backend automatically imports them into MongoDB the first time it connects to an empty database.)*
+
+---
+
+## First-Time Login & Admin Setup
+
+1. **System Administrator Portal**: Double-click the **Atria Institute of Technology** crest logo on the Sign-In card to open the Admin Portal (you can optionally lock it with an Admin PIN under **Admin -> Settings**).
+2. **Create Institutional Role Accounts**: Inside **Admin -> Users**, provision accounts for `HOD`, `PRINCIPAL`, `FACILITY_SUPERVISOR`, and `ACCOUNTS` (or `STAFF`).
+3. **Configure Campus Support Contacts**: Inside **Admin -> Settings -> Campus Helpdesk & Support Contacts**, enter official Facility, Accounts, Principal, and Emergency numbers/emails so they appear across every dashboard's Contact Directory.
+4. **Staff Self-Registration**: Faculty/Staff can click the **Register** tab on the Sign-In page to create their own account immediately.
+
+---
+
+## Production Build
 
 ```bash
-# Install dependencies
-npm install
+# Separate production build
+cd frontend && npm run build
+cd ../backend && npm start
 
-# Run unified development server (Express API + Vite middleware on port 3000)
-npm run dev
-
-# Build frontend production bundle into dist/
+# Or root combined production build
 npm run build
-
-# Typecheck across frontend, backend, and server entry
-npm run lint
-
-# Start production server serving dist/ + /api/* on port 3000
 npm start
 ```

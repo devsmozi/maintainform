@@ -1,17 +1,20 @@
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { initDatabase } from './backend/config/database.js';
 import { createApiRouter } from './backend/app.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const FRONTEND_DIR = path.resolve(__dirname, 'frontend');
 const DIST_DIR = path.resolve(__dirname, 'dist');
 
 async function startServer() {
+  await initDatabase();
+
   const app = express();
   app.set('trust proxy', 1);
 

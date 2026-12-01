@@ -7,15 +7,15 @@ import {
   getMe,
   updateProfile
 } from '../controllers/authController.js';
-import { requireAuth, authRateLimit } from '../middleware/auth.js';
+import { requireAuth, authRateLimit, asyncHandler } from '../middleware/auth.js';
 
 const router = Router();
 
-router.post('/register', authRateLimit, registerStaff);
-router.post('/login', authRateLimit, login);
-router.post('/admin-portal', authRateLimit, openAdminPortal);
-router.post('/logout', logout);
-router.get('/me', requireAuth, getMe);
-router.patch('/profile', requireAuth, updateProfile);
+router.post('/register', authRateLimit, asyncHandler(registerStaff));
+router.post('/login', authRateLimit, asyncHandler(login));
+router.post('/admin-portal', authRateLimit, asyncHandler(openAdminPortal));
+router.post('/logout', asyncHandler(logout));
+router.get('/me', requireAuth, asyncHandler(getMe));
+router.patch('/profile', requireAuth, asyncHandler(updateProfile));
 
 export default router;

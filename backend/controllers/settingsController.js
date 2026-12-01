@@ -1,16 +1,26 @@
-import { DEFAULT_SETTINGS, PRIORITIES, readStore, writeStore } from '../store/db.js';
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_SUPPORT_CONTACTS,
+  PRIORITIES,
+  appendAuditLog,
+  hashPassword,
+  mergeSupportContacts,
+  publicSettingsView,
+  readStore,
+  writeStore
+} from '../store/db.js';
 
-export function getSettings(_req, res) {
-  const store = readStore();
+export async function getSettings(_req, res) {
+  const store = await readStore();
   return res.json({
     success: true,
-    settings: store.settings
+    settings: publicSettingsView(store)
   });
 }
 
-export function updateSettings(req, res) {
+export async function updateSettings(req, res) {
   const body = req.body || {};
-  const store = readStore();
+  const store = await readStore();
   const current = store.settings;
 
   const nextPortalName =
@@ -23,7 +33,7 @@ export function updateSettings(req, res) {
       : current.institutionName;
   const nextTagline =
     body.campusTagline !== undefined
-      ? String(body.campusTagline).trim().slice(0, 40)
+      ? String(body.campusTagline).trim().slice(0, 50)
       : current.campusTagline;
   const nextRefPrefix =
     body.referencePrefix !== undefined
@@ -89,6 +99,38 @@ export function updateSettings(req, res) {
     nextCategories = cleaned;
   }
 
+  let nextTechnicians = current.technicians;
+  if (body.technicians !== undefined) {
+    if (!Array.isArray(body.technicians)) {
+      return res.status(400).json({ success: false, message: 'Technicians must be a list.' });
+    }
+    const cleaned = Array.from(
+      new Set(body.technicians.map((t) => String(t || '').trim()).filter(Boolean))
+    );
+    if (cleaned.length === 0) {
+      return res.status(400).json({ success: false, message: 'At least one technician or crew entry is required.' });
+    }
+    nextTechnicians = cleaned;
+  }
+
+  if (body.newAdminPortalPin !== undefined && body.newAdminPortalPin !== '') {
+    const cleanPin = String(body.newAdminPortalPin).trim();
+    if (cleanPin.length < 4 || cleanPin.length > 16) {
+      return res.status(400).json({
+        success: false,
+        message: 'Admin Portal PIN must be between 4 and 16 characters.'
+      });
+    }
+    store.security.adminPortalPinHash = hashPassword(cleanPin);
+  } else if (body.clearAdminPortalPin === true) {
+    store.security.adminPortalPinHash = '';
+  }
+
+  const nextSupportContacts =
+    body.supportContacts !== undefined
+      ? mergeSupportContacts({ ...current.supportContacts, ...body.supportContacts })
+      : current.supportContacts || { ...DEFAULT_SUPPORT_CONTACTS };
+
   const updated = {
     portalName: nextPortalName,
     institutionName: nextInstitutionName,
@@ -103,31 +145,54 @@ export function updateSettings(req, res) {
       typeof body.allowStaffRegistration === 'boolean'
         ? body.allowStaffRegistration
         : current.allowStaffRegistration,
+    allowQuickAdminPortal:
+      typeof body.allowQuickAdminPortal === 'boolean'
+        ? body.allowQuickAdminPortal
+        : current.allowQuickAdminPortal,
     defaultPriority: body.defaultPriority !== undefined ? body.defaultPriority : current.defaultPriority,
+    supportContacts: nextSupportContacts,
     departments: nextDepartments,
-    categories: nextCategories
+    categories: nextCategories,
+    technicians: nextTechnicians
   };
 
   store.settings = updated;
-  writeStore(store);
+  appendAuditLog(store, {
+    actor: req.user.name,
+    role: req.user.role,
+    action: 'Updated Project & UI Settings',
+    target: updated.portalName,
+    detail: `Theme: ${updated.themeMode}, Quick Portal: ${updated.allowQuickAdminPortal ? 'Enabled' : 'Locked'}`
+  });
+  await writeStore(store);
 
   return res.json({
     success: true,
-    settings: store.settings
+    settings: publicSettingsView(store)
   });
 }
 
-export function resetSettings(_req, res) {
-  const store = readStore();
+export async function resetSettings(req, res) {
+  const store = await readStore();
   store.settings = {
     ...DEFAULT_SETTINGS,
+    supportContacts: { ...DEFAULT_SUPPORT_CONTACTS },
     departments: [...DEFAULT_SETTINGS.departments],
-    categories: [...DEFAULT_SETTINGS.categories]
+    categories: [...DEFAULT_SETTINGS.categories],
+    technicians: [...DEFAULT_SETTINGS.technicians]
   };
-  writeStore(store);
+  store.security.adminPortalPinHash = '';
+  appendAuditLog(store, {
+    actor: req.user.name,
+    role: req.user.role,
+    action: 'Reset Project Settings to Defaults',
+    target: 'System Settings',
+    detail: 'Factory defaults restored'
+  });
+  await writeStore(store);
 
   return res.json({
     success: true,
-    settings: store.settings
+    settings: publicSettingsView(store)
   });
 }

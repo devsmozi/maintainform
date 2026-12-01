@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { getSettings, updateSettings, resetSettings } from '../controllers/settingsController.js';
-import { requireAuth, requireRoles } from '../middleware/auth.js';
+import { requireAuth, requireRoles, asyncHandler } from '../middleware/auth.js';
 
 const router = Router();
 
-router.get('/', getSettings);
-router.patch('/', requireAuth, requireRoles('ADMIN'), updateSettings);
-router.post('/reset', requireAuth, requireRoles('ADMIN'), resetSettings);
+router.get('/', asyncHandler(getSettings));
+router.patch('/', requireAuth, requireRoles('ADMIN'), asyncHandler(updateSettings));
+router.post('/reset', requireAuth, requireRoles('ADMIN'), asyncHandler(resetSettings));
 
 export default router;

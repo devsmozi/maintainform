@@ -102,59 +102,66 @@ export function clearSessionCookie(res, req) {
   });
 }
 
-export function requireAuth(req, res, next) {
-  let token = null;
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-    token = req.headers.authorization.slice(7).trim();
-  } else {
-    const cookies = parseCookies(req);
-    if (cookies[COOKIE_NAME]) {
-      token = cookies[COOKIE_NAME];
+export const asyncHandler = (fn) => (req, res, next) =>
+  Promise.resolve(fn(req, res, next)).catch(next);
+
+export async function requireAuth(req, res, next) {
+  try {
+    let token = null;
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+      token = req.headers.authorization.slice(7).trim();
+    } else {
+      const cookies = parseCookies(req);
+      if (cookies[COOKIE_NAME]) {
+        token = cookies[COOKIE_NAME];
+      }
     }
-  }
 
-  if (!token) {
-    return res.status(401).json({
-      success: false,
-      message: 'Authentication required. Please sign in.'
-    });
-  }
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required. Please sign in.'
+      });
+    }
 
-  const decoded = verifySessionToken(token);
-  if (!decoded) {
-    return res.status(401).json({
-      success: false,
-      message: 'Session expired or invalid. Please sign in again.'
-    });
-  }
+    const decoded = verifySessionToken(token);
+    if (!decoded) {
+      return res.status(401).json({
+        success: false,
+        message: 'Session expired or invalid. Please sign in again.'
+      });
+    }
 
-  const store = readStore();
+    const store = await readStore();
 
-  if (decoded.isDirectAdmin && decoded.role === 'ADMIN') {
-    req.user = { ...store.adminProfile };
+    if (decoded.isDirectAdmin && decoded.role === 'ADMIN') {
+      req.user = { ...store.adminProfile };
+      return next();
+    }
+
+    const user = store.users.find(
+      (u) => u.employeeId.toUpperCase() === String(decoded.employeeId || '').toUpperCase()
+    );
+
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Account no longer exists.'
+      });
+    }
+
+    if (user.authorized === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'Account access has been suspended by the System Administrator.'
+      });
+    }
+
+    req.user = sanitizeUser(user);
     return next();
+  } catch (err) {
+    return next(err);
   }
-
-  const user = store.users.find(
-    (u) => u.employeeId.toUpperCase() === String(decoded.employeeId || '').toUpperCase()
-  );
-
-  if (!user) {
-    return res.status(401).json({
-      success: false,
-      message: 'Account no longer exists.'
-    });
-  }
-
-  if (user.authorized === false) {
-    return res.status(403).json({
-      success: false,
-      message: 'Account access has been suspended by the System Administrator.'
-    });
-  }
-
-  req.user = sanitizeUser(user);
-  return next();
 }
 
 export function requireRoles(...allowedRoles) {

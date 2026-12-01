@@ -1,11 +1,17 @@
-import React from 'react';
+import React, { useState } from 'react';
 
 export default function AtriaFormSlip({ data, settings }) {
+  const [logoError, setLogoError] = useState(false);
+
   if (!data) return null;
 
   const totalRows = Math.max(6, data.items?.length || 0);
   const rows = Array.from({ length: totalRows }, (_, i) => data.items?.[i] || null);
   const institutionTitle = (settings?.institutionName || 'Atria Institute of Technology').toUpperCase();
+
+  const verRating = data.verificationAction?.rating || '';
+  const hasAccounts = Boolean(data.accountsAction?.verified);
+  const disb = data.disbursementAction || null;
 
   return (
     <div
@@ -13,7 +19,7 @@ export default function AtriaFormSlip({ data, settings }) {
       style={{
         background: '#ffffff',
         border: '1.5px solid #1e293b',
-        padding: '24px 26px',
+        padding: '22px 24px',
         fontFamily: 'Georgia, "Times New Roman", serif',
         color: '#0f172a',
         borderRadius: 4
@@ -23,7 +29,7 @@ export default function AtriaFormSlip({ data, settings }) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: '78px 1fr 78px',
+          gridTemplateColumns: '84px 1fr 84px',
           alignItems: 'center',
           borderBottom: '2px solid #0f172a',
           paddingBottom: 10,
@@ -32,14 +38,25 @@ export default function AtriaFormSlip({ data, settings }) {
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="56" height="44" viewBox="0 0 64 48" fill="none" aria-hidden="true">
-            <path d="M8 38L20 12L32 30L44 12L56 38H8Z" stroke="#1e293b" strokeWidth="2.4" fill="#f1f5f9" />
-            <path d="M22 38L32 22L42 38" stroke="#1e293b" strokeWidth="2" />
-            <circle cx="32" cy="10" r="3" fill="#1e293b" />
-          </svg>
-          <span style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: 1.5, fontFamily: 'sans-serif' }}>
-            ATRIA
-          </span>
+          {!logoError ? (
+            <img
+              src="/assets/aistudio/Atria_Logo_200_cwpE67n_f945ca79.png"
+              alt="Atria Institute of Technology ESTD. 2000"
+              referrerPolicy="no-referrer"
+              onError={() => setLogoError(true)}
+              style={{
+                width: 66,
+                height: 66,
+                objectFit: 'contain'
+              }}
+            />
+          ) : (
+            <svg width="56" height="44" viewBox="0 0 64 48" fill="none" aria-hidden="true">
+              <path d="M8 38L20 12L32 30L44 12L56 38H8Z" stroke="#1e293b" strokeWidth="2.4" fill="#f1f5f9" />
+              <path d="M22 38L32 22L42 38" stroke="#1e293b" strokeWidth="2" />
+              <circle cx="32" cy="10" r="3" fill="#1e293b" />
+            </svg>
+          )}
         </div>
 
         <div style={{ textAlign: 'center' }}>
@@ -47,7 +64,7 @@ export default function AtriaFormSlip({ data, settings }) {
             {institutionTitle}
           </div>
           <div style={{ fontSize: 11, marginTop: 2 }}>
-            Anandanagar, Bengaluru – 560 024
+            Anandanagar, Hebbal, Bengaluru – 560 024
           </div>
           <div style={{ fontSize: 10.5 }}>
             Approved by AICTE, Affiliated to VTU, Belagavi
@@ -100,7 +117,7 @@ export default function AtriaFormSlip({ data, settings }) {
             <th style={{ border: '1px solid #334155', padding: '5px 6px', textAlign: 'left' }}>Particulars</th>
             <th style={{ border: '1px solid #334155', padding: '5px 6px', textAlign: 'left' }}>Nature of the Issue</th>
             <th style={{ border: '1px solid #334155', padding: '5px 6px', textAlign: 'left' }}>Location</th>
-            <th style={{ border: '1px solid #334155', padding: '5px 6px', width: 64 }}>Qty</th>
+            <th style={{ border: '1px solid #334155', padding: '5px 6px', width: 58 }}>Qty</th>
             <th style={{ border: '1px solid #334155', padding: '5px 6px', textAlign: 'left' }}>Remarks</th>
           </tr>
         </thead>
@@ -208,20 +225,26 @@ export default function AtriaFormSlip({ data, settings }) {
         <span>{data.principalAction?.remarks || ''}</span>
       </div>
 
-      {/* Issue attended by */}
+      {/* Issue attended by (4 columns matching physical slip) */}
       <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 3 }}>Issue attended by</div>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, marginBottom: 8 }}>
         <tbody>
           <tr>
-            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '28%' }}>
+            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '25%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Name</div>
               <div style={{ minHeight: 16 }}>{data.facilityAction?.assignedTechnician || ''}</div>
             </td>
-            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '26%' }}>
+            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '24%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Date and Time</div>
               <div style={{ minHeight: 16 }} className="tabular-nums">{data.facilityAction?.startedAt || ''}</div>
             </td>
-            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '46%' }}>
+            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '22%' }}>
+              <div style={{ color: '#475569', fontSize: 10 }}>Approximate Cost</div>
+              <div style={{ minHeight: 16 }} className="tabular-nums">
+                {data.facilityAction?.approximateCost ? `Rs. ${data.facilityAction.approximateCost}` : ''}
+              </div>
+            </td>
+            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '29%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Remarks</div>
               <div style={{ minHeight: 16 }}>{data.facilityAction?.status || ''}</div>
             </td>
@@ -229,24 +252,30 @@ export default function AtriaFormSlip({ data, settings }) {
         </tbody>
       </table>
 
-      {/* Issue Solved by */}
+      {/* Issue Solved by (4 columns matching physical slip) */}
       <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 3 }}>
         Issue Solved by <span style={{ fontWeight: 400, fontStyle: 'italic' }}>(Logbook has to be maintained)</span>
       </div>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, marginBottom: 8 }}>
         <tbody>
           <tr>
-            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '28%' }}>
+            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '24%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Name</div>
               <div style={{ minHeight: 16 }}>
                 {data.status === 'Resolved' ? data.facilityAction?.assignedTechnician || 'Facility Crew' : ''}
               </div>
             </td>
-            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '26%' }}>
+            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '22%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Date and Time</div>
               <div style={{ minHeight: 16 }} className="tabular-nums">{data.facilityAction?.resolvedAt || ''}</div>
             </td>
-            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '46%' }}>
+            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '27%' }}>
+              <div style={{ color: '#475569', fontSize: 10 }}>Cash Receipt/ Voucher No. &amp; Date</div>
+              <div style={{ minHeight: 16 }} className="tabular-nums">
+                {[data.facilityAction?.voucherNo, data.facilityAction?.voucherDate].filter(Boolean).join(' · ')}
+              </div>
+            </td>
+            <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '27%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Remarks</div>
               <div style={{ minHeight: 16 }}>{data.facilityAction?.resolutionNotes || ''}</div>
             </td>
@@ -256,28 +285,84 @@ export default function AtriaFormSlip({ data, settings }) {
 
       {/* Verified by */}
       <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 3 }}>Verified by</div>
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, marginBottom: 10 }}>
         <tbody>
           <tr>
             <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '25%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Ticket raiser Name</div>
-              <div style={{ minHeight: 16 }}>{data.status === 'Resolved' ? data.requesterName : ''}</div>
+              <div style={{ minHeight: 16, fontWeight: verRating ? 700 : 400 }}>
+                {data.verificationAction?.verifiedBy || (data.status === 'Resolved' ? data.requesterName : '')}
+              </div>
             </td>
             <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '22%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Date and Time</div>
-              <div style={{ minHeight: 16 }} className="tabular-nums">{data.facilityAction?.resolvedAt || ''}</div>
+              <div style={{ minHeight: 16 }} className="tabular-nums">
+                {data.verificationAction?.verifiedAt || data.facilityAction?.resolvedAt || ''}
+              </div>
             </td>
             <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '28%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Remarks</div>
-              <div style={{ fontSize: 10.5 }}>Satisfactory / Not Satisfactory</div>
+              <div style={{ fontSize: 10.5 }}>
+                <span
+                  style={{
+                    fontWeight: verRating === 'Satisfactory' ? 800 : 400,
+                    textDecoration: verRating === 'Satisfactory' ? 'underline' : 'none'
+                  }}
+                >
+                  Satisfactory
+                </span>
+                {' / '}
+                <span
+                  style={{
+                    fontWeight: verRating === 'Not Satisfactory' ? 800 : 400,
+                    textDecoration: verRating === 'Not Satisfactory' ? 'underline' : 'none'
+                  }}
+                >
+                  Not Satisfactory
+                </span>
+                {data.verificationAction?.remarks &&
+                  data.verificationAction.remarks !== verRating && (
+                    <div style={{ fontSize: 10, marginTop: 2 }}>{data.verificationAction.remarks}</div>
+                  )}
+              </div>
             </td>
             <td style={{ border: '1px solid #334155', padding: '4px 8px', width: '25%' }}>
               <div style={{ color: '#475569', fontSize: 10 }}>Sign. of the Facility Supervisor</div>
-              <div style={{ minHeight: 16 }} />
+              <div style={{ minHeight: 16, fontStyle: 'italic' }}>
+                {data.facilityAction?.supervisorSignedBy || ''}
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
+
+      {/* Bill Verified by Account Section + Principal Approval Disbursed details */}
+      <div style={{ fontSize: 11, marginBottom: 10 }}>
+        Bill verified by Account Section (Signature with date):{' '}
+        <span style={{ fontWeight: 700, borderBottom: '1px solid #334155', padding: '0 8px' }}>
+          {hasAccounts ? `${data.accountsAction.verifiedBy} (${data.accountsAction.verifiedAt})` : '____________________________'}
+        </span>
+      </div>
+
+      <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>Principal Approval</div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, fontSize: 11 }}>
+        <div>
+          Disbursed details: Amount{' '}
+          <span style={{ fontWeight: 700, borderBottom: '1px solid #334155', padding: '0 6px' }} className="tabular-nums">
+            {disb?.amount ? `Rs. ${disb.amount}` : '_________'}
+          </span>
+          {' ; Cash/Cheque No. & date: '}
+          <span style={{ fontWeight: 700, borderBottom: '1px solid #334155', padding: '0 6px' }} className="tabular-nums">
+            {disb?.chequeOrCashNo ? `${disb.chequeOrCashNo}${disb.date ? ` (${disb.date})` : ''}` : '__________________'}
+          </span>
+        </div>
+        <div>
+          Sign. of the recipient:{' '}
+          <span style={{ fontWeight: 700, borderBottom: '1px solid #334155', padding: '0 6px' }}>
+            {disb?.recipientSign || '_________________'}
+          </span>
+        </div>
+      </div>
     </div>
   );
 }

@@ -2,26 +2,55 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import {
   Activity,
+  AlertTriangle,
   ArrowUpRight,
   BarChart3,
   CheckCircle2,
   ClipboardList,
   Clock,
   Download,
+  FileClock,
+  FileDown,
+  IndianRupee,
   KeyRound,
-  Printer,
+  Mail,
+  Phone,
   Search,
   ShieldCheck,
+  ThumbsUp,
   Trash2,
   UserPlus,
   X
 } from 'lucide-react';
-import { DEPARTMENTS, FACILITY_CATEGORIES, ROLES } from '../data/initialData';
+import {
+  DEPARTMENTS,
+  FACILITY_CATEGORIES,
+  ROLES,
+  getTicketAgeHours,
+  parseCostAmount
+} from '../data/initialData';
 import ModalShell from '../components/ModalShell';
 import AlertConfirmDialog from '../components/AlertConfirmDialog';
 import AdminSettingsView from '../components/AdminSettingsView';
+import CampusContactsSection from '../components/CampusContactsSection';
 
-const VALID_ROLE_KEYS = ['STAFF', 'HOD', 'PRINCIPAL', 'FACILITY_SUPERVISOR', 'ADMIN'];
+function sanitizeTel(phone) {
+  const digits = String(phone || '').replace(/[^+\d]/g, '');
+  return digits.length >= 3 ? `tel:${digits}` : '';
+}
+
+function sanitizeMailto(email) {
+  const clean = String(email || '').trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) ? `mailto:${clean}` : '';
+}
+
+function sanitizeAvatar(url) {
+  const raw = String(url || '').trim();
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(raw)) return raw;
+  return '';
+}
+
+const VALID_ROLE_KEYS = ['STAFF', 'HOD', 'PRINCIPAL', 'FACILITY_SUPERVISOR', 'ACCOUNTS', 'ADMIN'];
 
 const STAGE_DEFINITIONS = [
   { key: 'HOD', label: 'At HOD Review', color: '#d97706', match: (t) => t.status === 'Submitted to HOD' },
@@ -71,17 +100,22 @@ function shortenDeptName(dept) {
 export default function AdminDashboard({
   activeTab = 'ANALYTICS',
   onSelectTab,
+  currentUser,
   settings,
+  contactsData,
+  onOpenSettings,
   onSaveSettings,
   onResetSettings,
+  onExportSnapshot,
   tickets,
   users,
+  auditLogs = [],
   onCreateUser,
   onUpdateUser,
   onDeleteUser,
   onOpenTicket,
   onDeleteTicket,
-  onOpenPrint
+  onDownloadPdf
 }) {
   const activeDepartments = settings?.departments?.length ? settings.departments : DEPARTMENTS;
   const activeCategories = settings?.categories?.length ? settings.categories : FACILITY_CATEGORIES;
@@ -94,11 +128,12 @@ export default function AdminDashboard({
   const [hoveredBarIdx, setHoveredBarIdx] = useState(null);
   const [activeStageKey, setActiveStageKey] = useState(null);
 
-  // Users & Tickets Filters
+  // Users, Tickets & Audit Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [ticketStatusFilter, setTicketStatusFilter] = useState('ALL');
   const [ticketPriorityFilter, setTicketPriorityFilter] = useState('ALL');
+  const [auditSearch, setAuditSearch] = useState('');
 
   // Create Role Account modal state
   const [showCreateUser, setShowCreateUser] = useState(false);
@@ -107,6 +142,7 @@ export default function AdminDashboard({
   const [newDept, setNewDept] = useState(activeDepartments[0]);
   const [newRole, setNewRole] = useState('HOD');
   const [newMobile, setNewMobile] = useState('');
+  const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [userFormError, setUserFormError] = useState('');
   const [userSaving, setUserSaving] = useState(false);
@@ -153,6 +189,22 @@ export default function AdminDashboard({
     const resolutionRate = total > 0 ? Math.round((resolved / total) * 100) : 0;
     const authorizedUsers = users.filter((u) => u.authorized !== false).length;
 
+    const slaOverdue = analyticsTickets.filter(
+      (t) => t.status !== 'Resolved' && !String(t.status || '').startsWith('Rejected') && getTicketAgeHours(t) > 48
+    ).length;
+    const estimatedSpend = analyticsTickets.reduce(
+      (sum, t) => sum + parseCostAmount(t.facilityAction?.approximateCost),
+      0
+    );
+    const disbursedSpend = analyticsTickets.reduce(
+      (sum, t) => sum + parseCostAmount(t.disbursementAction?.amount),
+      0
+    );
+    const verifiedList = analyticsTickets.filter((t) => t.verificationAction?.rating);
+    const satisfactoryCount = verifiedList.filter((t) => t.verificationAction.rating === 'Satisfactory').length;
+    const satisfactionRate =
+      verifiedList.length > 0 ? Math.round((satisfactoryCount / verifiedList.length) * 100) : null;
+
     return {
       total,
       openPipeline,
@@ -160,65 +212,74 @@ export default function AdminDashboard({
       rejected,
       resolutionRate,
       authorizedUsers,
-      suspendedUsers: users.length - authorizedUsers
+      suspendedUsers: users.length - authorizedUsers,
+      slaOverdue,
+      estimatedSpend,
+      disbursedSpend,
+      verifiedTotal: verifiedList.length,
+      satisfactionRate
     };
   }, [analyticsTickets, users]);
 
   // Department Performance Matrix
   const deptBreakdown = useMemo(() => {
-    return activeDepartments.map((dept) => {
-      const list = analyticsTickets.filter((t) => t.department === dept);
-      const hod = list.filter((t) => t.status === 'Submitted to HOD').length;
-      const principal = list.filter((t) => t.status === 'HOD Approved - Sent to Principal').length;
-      const facility = list.filter(
-        (t) =>
-          t.status === 'HOD Approved - Sent to Facility' ||
-          t.status === 'Direct Request to Facility' ||
-          t.status === 'Work in Progress'
-      ).length;
-      const resolved = list.filter((t) => t.status === 'Resolved').length;
-      const rejected = list.filter((t) => String(t.status || '').startsWith('Rejected')).length;
-      const total = list.length;
-      return {
-        name: dept,
-        short: shortenDeptName(dept),
-        total,
-        hod,
-        principal,
-        facility,
-        resolved,
-        rejected,
-        rate: total > 0 ? Math.round((resolved / total) * 100) : 0
-      };
-    }).sort((a, b) => b.total - a.total);
+    return activeDepartments
+      .map((dept) => {
+        const list = analyticsTickets.filter((t) => t.department === dept);
+        const hod = list.filter((t) => t.status === 'Submitted to HOD').length;
+        const principal = list.filter((t) => t.status === 'HOD Approved - Sent to Principal').length;
+        const facility = list.filter(
+          (t) =>
+            t.status === 'HOD Approved - Sent to Facility' ||
+            t.status === 'Direct Request to Facility' ||
+            t.status === 'Work in Progress'
+        ).length;
+        const resolved = list.filter((t) => t.status === 'Resolved').length;
+        const rejected = list.filter((t) => String(t.status || '').startsWith('Rejected')).length;
+        const total = list.length;
+        return {
+          name: dept,
+          short: shortenDeptName(dept),
+          total,
+          hod,
+          principal,
+          facility,
+          resolved,
+          rejected,
+          rate: total > 0 ? Math.round((resolved / total) * 100) : 0
+        };
+      })
+      .sort((a, b) => b.total - a.total);
   }, [activeDepartments, analyticsTickets]);
 
   const categoryBreakdown = useMemo(() => {
-    return activeCategories.map((cat) => {
-      const list = analyticsTickets.filter((t) => t.category === cat);
-      const hod = list.filter((t) => t.status === 'Submitted to HOD').length;
-      const principal = list.filter((t) => t.status === 'HOD Approved - Sent to Principal').length;
-      const facility = list.filter(
-        (t) =>
-          t.status === 'HOD Approved - Sent to Facility' ||
-          t.status === 'Direct Request to Facility' ||
-          t.status === 'Work in Progress'
-      ).length;
-      const resolved = list.filter((t) => t.status === 'Resolved').length;
-      const rejected = list.filter((t) => String(t.status || '').startsWith('Rejected')).length;
-      const total = list.length;
-      return {
-        name: cat,
-        short: cat.split('&')[0].trim(),
-        total,
-        hod,
-        principal,
-        facility,
-        resolved,
-        rejected,
-        rate: total > 0 ? Math.round((resolved / total) * 100) : 0
-      };
-    }).sort((a, b) => b.total - a.total);
+    return activeCategories
+      .map((cat) => {
+        const list = analyticsTickets.filter((t) => t.category === cat);
+        const hod = list.filter((t) => t.status === 'Submitted to HOD').length;
+        const principal = list.filter((t) => t.status === 'HOD Approved - Sent to Principal').length;
+        const facility = list.filter(
+          (t) =>
+            t.status === 'HOD Approved - Sent to Facility' ||
+            t.status === 'Direct Request to Facility' ||
+            t.status === 'Work in Progress'
+        ).length;
+        const resolved = list.filter((t) => t.status === 'Resolved').length;
+        const rejected = list.filter((t) => String(t.status || '').startsWith('Rejected')).length;
+        const total = list.length;
+        return {
+          name: cat,
+          short: cat.split('&')[0].trim(),
+          total,
+          hod,
+          principal,
+          facility,
+          resolved,
+          rejected,
+          rate: total > 0 ? Math.round((resolved / total) * 100) : 0
+        };
+      })
+      .sort((a, b) => b.total - a.total);
   }, [activeCategories, analyticsTickets]);
 
   // Daily Submission & Resolution Series
@@ -294,7 +355,7 @@ export default function AdminDashboard({
     return events.slice(0, 6);
   }, [analyticsTickets]);
 
-  // Filtered Users & Tickets
+  // Filtered Users, Tickets & Audit Logs
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return users.filter((u) => {
@@ -329,10 +390,22 @@ export default function AdminDashboard({
     });
   }, [tickets, selectedDept, ticketPriorityFilter, ticketStatusFilter, searchQuery]);
 
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return auditLogs;
+    return auditLogs.filter(
+      (log) =>
+        (log.actor || '').toLowerCase().includes(q) ||
+        (log.action || '').toLowerCase().includes(q) ||
+        (log.target || '').toLowerCase().includes(q) ||
+        (log.detail || '').toLowerCase().includes(q)
+    );
+  }, [auditLogs, auditSearch]);
+
   const handleExportTicketsCsv = () => {
     downloadCsv(
       `atria-requisitions-${new Date().toISOString().split('T')[0]}.csv`,
-      ['Ticket ID', 'Reference No', 'Date', 'Department', 'Category', 'Priority', 'Requester', 'Status', 'Particulars', 'Location'],
+      ['Ticket ID', 'Reference No', 'Date', 'Department', 'Category', 'Priority', 'Requester', 'Status', 'Approx Cost', 'Disbursed', 'Verification'],
       analyticsTickets.map((t) => [
         t.id,
         t.refNo,
@@ -342,8 +415,9 @@ export default function AdminDashboard({
         t.priority,
         `${t.requesterName} (${t.requesterId})`,
         t.status,
-        t.items?.map((i) => i.particulars).join('; ') || '',
-        t.items?.map((i) => i.location).join('; ') || ''
+        t.facilityAction?.approximateCost || '',
+        t.disbursementAction?.amount || '',
+        t.verificationAction?.rating || ''
       ])
     );
   };
@@ -365,6 +439,14 @@ export default function AdminDashboard({
     );
   };
 
+  const handleExportAuditCsv = () => {
+    downloadCsv(
+      `atria-audit-log-${new Date().toISOString().split('T')[0]}.csv`,
+      ['Timestamp', 'Actor', 'Role', 'Action', 'Target', 'Detail'],
+      filteredAuditLogs.map((l) => [l.at, l.actor, l.role, l.action, l.target, l.detail])
+    );
+  };
+
   const handleCreateUserSubmit = async (e) => {
     e.preventDefault();
     setUserFormError('');
@@ -376,12 +458,14 @@ export default function AdminDashboard({
         department: newDept,
         role: newRole,
         mobile: newMobile.trim(),
+        email: newEmail.trim(),
         password: newPassword
       });
       setShowCreateUser(false);
       setNewEmpId('');
       setNewName('');
       setNewMobile('');
+      setNewEmail('');
       setNewPassword('');
     } catch (err) {
       setUserFormError(err.message || 'Unable to create account.');
@@ -436,7 +520,6 @@ export default function AdminDashboard({
       {/* SECTION 1: CLEAN INTERACTIVE ANALYTICS */}
       {activeTab === 'ANALYTICS' && (
         <>
-          {/* Single-Row Analytics Toolbar */}
           <div
             className="card"
             style={{
@@ -489,10 +572,10 @@ export default function AdminDashboard({
 
               <select
                 aria-label="Filter analytics by department"
-                className="input"
+                className="input toolbar-select"
                 value={selectedDept}
                 onChange={(e) => setSelectedDept(e.target.value)}
-                style={{ width: 230, padding: '7px 10px', fontSize: 12 }}
+                style={{ padding: '7px 10px', fontSize: 12 }}
               >
                 <option value="ALL">All Departments ({activeDepartments.length})</option>
                 {activeDepartments.map((d) => (
@@ -503,7 +586,7 @@ export default function AdminDashboard({
               </select>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn small secondary"
@@ -528,8 +611,8 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          {/* Clean 4-Metric KPI Strip */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
+          {/* Primary 4 KPI Cards */}
+          <div className="grid-cards-kpi">
             <button
               type="button"
               className="card stat"
@@ -583,18 +666,49 @@ export default function AdminDashboard({
             </button>
           </div>
 
-          {/* Main Interactive Charts Grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.55fr) minmax(0, 1fr)', gap: 18 }}>
-            {/* Interactive Bar / Trend SVG Chart */}
+          {/* Financial, SLA & Satisfaction Strip */}
+          <div className="grid-cards-auto">
+            <div className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
+              <IndianRupee size={20} style={{ color: 'var(--primary)', flexShrink: 0 }} aria-hidden="true" />
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>Cost Ledger (Est. vs Disbursed)</div>
+                <div className="tabular-nums" style={{ fontSize: 15, fontWeight: 800, color: 'var(--ink)' }}>
+                  ₹{kpis.estimatedSpend.toLocaleString('en-IN')} / ₹{kpis.disbursedSpend.toLocaleString('en-IN')}
+                </div>
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
+              <AlertTriangle size={20} style={{ color: kpis.slaOverdue > 0 ? '#dc2626' : '#15803d', flexShrink: 0 }} aria-hidden="true" />
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>Open Orders Past 48h SLA</div>
+                <div className="tabular-nums" style={{ fontSize: 15, fontWeight: 800, color: kpis.slaOverdue > 0 ? '#dc2626' : 'var(--ink)' }}>
+                  {kpis.slaOverdue} Overdue Requisitions
+                </div>
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
+              <ThumbsUp size={20} style={{ color: '#0f766e', flexShrink: 0 }} aria-hidden="true" />
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>Requester Sign-off Satisfaction</div>
+                <div className="tabular-nums" style={{ fontSize: 15, fontWeight: 800, color: 'var(--ink)' }}>
+                  {kpis.satisfactionRate !== null
+                    ? `${kpis.satisfactionRate}% (${kpis.verifiedTotal} verified)`
+                    : 'Awaiting initial verifications'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Responsive Main Interactive Charts Grid */}
+          <div className="analytics-split-grid">
             <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <div>
                   <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 800, color: 'var(--ink)' }}>
                     {chartMode === 'DEPARTMENTS' ? 'Department Volume vs Resolution' : 'Daily Requisition Trend'}
                   </h3>
-                  <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
-                    Hover any bar for exact metrics · Click a department bar to inspect cases
-                  </div>
                 </div>
 
                 <div
@@ -645,7 +759,6 @@ export default function AdminDashboard({
                 </div>
               ) : (
                 <div>
-                  {/* Live Hover Callout Strip */}
                   <div
                     style={{
                       display: 'flex',
@@ -672,7 +785,6 @@ export default function AdminDashboard({
                     </span>
                   </div>
 
-                  {/* Crisp SVG Column Chart */}
                   <svg
                     viewBox="0 0 640 220"
                     style={{ width: '100%', height: 220, display: 'block', overflow: 'visible' }}
@@ -719,7 +831,6 @@ export default function AdminDashboard({
                             rx="6"
                             fill={isHovered ? 'var(--primary-soft)' : 'transparent'}
                           />
-                          {/* Total Bar */}
                           <rect
                             x={cx - barW / 2}
                             y={175 - totalH}
@@ -729,7 +840,6 @@ export default function AdminDashboard({
                             fill="var(--primary)"
                             opacity={isHovered ? 1 : 0.85}
                           />
-                          {/* Resolved Overlay Bar */}
                           {bar.resolved > 0 && (
                             <rect
                               x={cx - barW / 2}
@@ -769,7 +879,6 @@ export default function AdminDashboard({
               )}
             </div>
 
-            {/* Interactive Stage Ring Breakdown */}
             <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 16 }}>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
@@ -790,14 +899,7 @@ export default function AdminDashboard({
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '6px 0 12px' }}>
                   <svg width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="Workflow Distribution Ring">
-                    <circle
-                      cx="80"
-                      cy="80"
-                      r={stageRing.radius}
-                      fill="none"
-                      stroke="var(--surface-subtle)"
-                      strokeWidth="16"
-                    />
+                    <circle cx="80" cy="80" r={stageRing.radius} fill="none" stroke="var(--surface-subtle)" strokeWidth="16" />
                     {stageRing.sum > 0 &&
                       stageRing.arcs.map((seg) =>
                         seg.length > 0 ? (
@@ -865,7 +967,7 @@ export default function AdminDashboard({
           </div>
 
           {/* Performance Matrix Table + Recent Activity */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.55fr) minmax(0, 1fr)', gap: 18 }}>
+          <div className="analytics-split-grid">
             <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
               <div
                 style={{
@@ -1001,12 +1103,20 @@ export default function AdminDashboard({
               )}
             </div>
           </div>
+
+          <CampusContactsSection
+            contactsData={contactsData}
+            currentUser={currentUser}
+            settings={settings}
+            onConfigureContacts={onOpenSettings}
+          />
         </>
       )}
 
       {/* SECTION 2: USERS & ROLE AUTHORIZATION */}
       {activeTab === 'USERS' && (
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        <>
+          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
           <div
             style={{
               padding: '16px 20px',
@@ -1050,8 +1160,8 @@ export default function AdminDashboard({
               })}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ position: 'relative', width: 220 }}>
+            <div className="toolbar-controls">
+              <div className="search-field">
                 <input
                   type="text"
                   className="input"
@@ -1100,137 +1210,268 @@ export default function AdminDashboard({
           {filteredUsers.length === 0 ? (
             <div className="empty">No registered user accounts match the current filter.</div>
           ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>EMPLOYEE ID</th>
-                    <th>NAME &amp; CONTACT</th>
-                    <th>DEPARTMENT</th>
-                    <th>ASSIGNED ROLE</th>
-                    <th>ACCESS</th>
-                    <th style={{ textAlign: 'right' }}>ACTIONS</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredUsers.map((u) => {
-                    const roleMeta = ROLES[u.role] || ROLES.STAFF;
-                    return (
-                      <tr key={u.employeeId}>
-                        <td>
-                          <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
-                            {u.employeeId}
-                          </span>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <div
-                              style={{
-                                width: 32,
-                                height: 32,
-                                borderRadius: 9,
-                                background: roleMeta.badgeColor,
-                                color: '#ffffff',
-                                display: 'grid',
-                                placeItems: 'center',
-                                fontSize: 11,
-                                fontWeight: 800,
-                                overflow: 'hidden',
-                                flexShrink: 0
-                              }}
-                            >
-                              {u.avatarUrl ? (
-                                <img
-                                  src={u.avatarUrl}
-                                  alt={u.name}
-                                  referrerPolicy="no-referrer"
-                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                />
-                              ) : (
-                                (u.name || 'U').slice(0, 2).toUpperCase()
-                              )}
-                            </div>
-                            <div>
-                              <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{u.name}</div>
-                              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                                {u.mobile || u.email}
+            <>
+              <div className="desktop-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>EMPLOYEE ID</th>
+                      <th>NAME &amp; CONTACT</th>
+                      <th>DEPARTMENT</th>
+                      <th>ASSIGNED ROLE</th>
+                      <th>ACCESS</th>
+                      <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredUsers.map((u) => {
+                      const roleMeta = ROLES[u.role] || ROLES.STAFF;
+                      const safeAvatar = sanitizeAvatar(u.avatarUrl);
+                      const telHref = sanitizeTel(u.mobile);
+                      const mailHref = sanitizeMailto(u.email);
+                      return (
+                        <tr key={u.employeeId}>
+                          <td>
+                            <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
+                              {u.employeeId}
+                            </span>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <div
+                                style={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: 9,
+                                  background: roleMeta.badgeColor,
+                                  color: '#ffffff',
+                                  display: 'grid',
+                                  placeItems: 'center',
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  overflow: 'hidden',
+                                  flexShrink: 0
+                                }}
+                              >
+                                {safeAvatar ? (
+                                  <img
+                                    src={safeAvatar}
+                                    alt={u.name}
+                                    referrerPolicy="no-referrer"
+                                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                  />
+                                ) : (
+                                  (u.name || 'U').slice(0, 2).toUpperCase()
+                                )}
+                              </div>
+                              <div>
+                                <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{u.name}</div>
+                                <div style={{ fontSize: 11.5, color: 'var(--muted)', display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+                                  {telHref && (
+                                    <a
+                                      href={telHref}
+                                      className="mono"
+                                      style={{ color: 'var(--primary)', fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                    >
+                                      <Phone size={11} aria-hidden="true" />
+                                      {u.mobile}
+                                    </a>
+                                  )}
+                                  {mailHref && (
+                                    <a
+                                      href={mailHref}
+                                      style={{ color: 'var(--muted)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                    >
+                                      <Mail size={11} aria-hidden="true" />
+                                      {u.email}
+                                    </a>
+                                  )}
+                                  {!telHref && !mailHref && <span>No contact info</span>}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        </td>
-                        <td style={{ fontSize: 12 }}>{u.department}</td>
-                        <td>
-                          <select
-                            aria-label={`Role for ${u.name}`}
-                            className="input"
-                            value={u.role}
-                            onChange={(e) => onUpdateUser(u.employeeId, { role: e.target.value })}
-                            style={{ padding: '5px 8px', fontSize: 12, width: 170 }}
-                          >
-                            {VALID_ROLE_KEYS.map((rk) => (
-                              <option key={rk} value={rk}>
-                                {ROLES[rk].label}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateUser(u.employeeId, { authorized: !u.authorized })}
-                            style={{
-                              border: 'none',
-                              borderRadius: 999,
-                              padding: '4px 10px',
-                              fontSize: 11,
-                              fontWeight: 700,
-                              background: u.authorized ? 'rgba(21, 128, 61, 0.14)' : 'rgba(220, 38, 38, 0.14)',
-                              color: u.authorized ? 'var(--success)' : 'var(--danger)'
-                            }}
-                          >
-                            {u.authorized ? 'Authorized' : 'Suspended'}
-                          </button>
-                        </td>
-                        <td style={{ textAlign: 'right' }}>
-                          <div style={{ display: 'inline-flex', gap: 6 }}>
+                          </td>
+                          <td style={{ fontSize: 12 }}>{u.department}</td>
+                          <td>
+                            <select
+                              aria-label={`Role for ${u.name}`}
+                              className="input"
+                              value={u.role}
+                              onChange={(e) => onUpdateUser(u.employeeId, { role: e.target.value })}
+                              style={{ padding: '5px 8px', fontSize: 12, width: 170 }}
+                            >
+                              {VALID_ROLE_KEYS.map((rk) => (
+                                <option key={rk} value={rk}>
+                                  {ROLES[rk].label}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
                             <button
                               type="button"
-                              className="btn small secondary"
-                              onClick={() => {
-                                setResetTargetUser(u);
-                                setResetPasswordVal('');
-                                setResetError('');
+                              onClick={() => onUpdateUser(u.employeeId, { authorized: !u.authorized })}
+                              style={{
+                                border: 'none',
+                                borderRadius: 999,
+                                padding: '4px 10px',
+                                fontSize: 11,
+                                fontWeight: 700,
+                                background: u.authorized ? 'rgba(21, 128, 61, 0.14)' : 'rgba(220, 38, 38, 0.14)',
+                                color: u.authorized ? 'var(--success)' : 'var(--danger)'
                               }}
-                              aria-label={`Reset password for ${u.employeeId}`}
                             >
-                              <KeyRound size={13} aria-hidden="true" />
-                              Reset Key
+                              {u.authorized ? 'Authorized' : 'Suspended'}
                             </button>
-                            <button
-                              type="button"
-                              className="btn small secondary"
-                              style={{ color: 'var(--danger)' }}
-                              onClick={() =>
-                                setConfirmState({
-                                  type: 'USER',
-                                  id: u.employeeId,
-                                  label: `${u.name} (${u.employeeId})`
-                                })
-                              }
-                              aria-label={`Delete user ${u.employeeId}`}
-                            >
-                              <Trash2 size={13} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          </td>
+                          <td style={{ textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', gap: 6 }}>
+                              <button
+                                type="button"
+                                className="btn small secondary"
+                                onClick={() => {
+                                  setResetTargetUser(u);
+                                  setResetPasswordVal('');
+                                  setResetError('');
+                                }}
+                                aria-label={`Reset password for ${u.employeeId}`}
+                              >
+                                <KeyRound size={13} aria-hidden="true" />
+                                Reset Key
+                              </button>
+                              <button
+                                type="button"
+                                className="btn small secondary"
+                                style={{ color: 'var(--danger)' }}
+                                onClick={() =>
+                                  setConfirmState({
+                                    type: 'USER',
+                                    id: u.employeeId,
+                                    label: `${u.name} (${u.employeeId})`
+                                  })
+                                }
+                                aria-label={`Delete user ${u.employeeId}`}
+                              >
+                                <Trash2 size={13} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mobile-ticket-list">
+                {filteredUsers.map((u) => {
+                  const roleMeta = ROLES[u.role] || ROLES.STAFF;
+                  const telHref = sanitizeTel(u.mobile);
+                  const mailHref = sanitizeMailto(u.email);
+                  return (
+                    <div key={u.employeeId} className="mobile-ticket-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
+                          {u.employeeId}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateUser(u.employeeId, { authorized: !u.authorized })}
+                          style={{
+                            border: 'none',
+                            borderRadius: 999,
+                            padding: '4px 10px',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: u.authorized ? 'rgba(21, 128, 61, 0.14)' : 'rgba(220, 38, 38, 0.14)',
+                            color: u.authorized ? 'var(--success)' : 'var(--danger)'
+                          }}
+                        >
+                          {u.authorized ? 'Authorized' : 'Suspended'}
+                        </button>
+                      </div>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>{u.name}</div>
+                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                        {roleMeta.label} · {u.department}
+                      </div>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12 }}>
+                        {telHref && (
+                          <a
+                            href={telHref}
+                            className="mono"
+                            style={{ color: 'var(--primary)', fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          >
+                            <Phone size={12} aria-hidden="true" />
+                            {u.mobile}
+                          </a>
+                        )}
+                        {mailHref && (
+                          <a
+                            href={mailHref}
+                            style={{ color: 'var(--ink)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          >
+                            <Mail size={12} aria-hidden="true" />
+                            {u.email}
+                          </a>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+                        <select
+                          aria-label={`Role for ${u.name}`}
+                          className="input"
+                          value={u.role}
+                          onChange={(e) => onUpdateUser(u.employeeId, { role: e.target.value })}
+                          style={{ padding: '6px 8px', fontSize: 12, flex: '1 1 160px' }}
+                        >
+                          {VALID_ROLE_KEYS.map((rk) => (
+                            <option key={rk} value={rk}>
+                              {ROLES[rk].label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn small secondary"
+                          onClick={() => {
+                            setResetTargetUser(u);
+                            setResetPasswordVal('');
+                            setResetError('');
+                          }}
+                        >
+                          <KeyRound size={13} aria-hidden="true" />
+                          Reset Key
+                        </button>
+                        <button
+                          type="button"
+                          className="btn small secondary"
+                          style={{ color: 'var(--danger)' }}
+                          onClick={() =>
+                            setConfirmState({
+                              type: 'USER',
+                              id: u.employeeId,
+                              label: `${u.name} (${u.employeeId})`
+                            })
+                          }
+                          aria-label={`Delete user ${u.employeeId}`}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
+
+        <CampusContactsSection
+          contactsData={contactsData}
+          currentUser={currentUser}
+          settings={settings}
+          onConfigureContacts={onOpenSettings}
+        />
+      </>
       )}
 
       {/* SECTION 3: ALL REQUISITIONS REGISTER */}
@@ -1279,13 +1520,13 @@ export default function AdminDashboard({
               })}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="toolbar-controls">
               <select
                 aria-label="Filter requisitions by department"
-                className="input"
+                className="input toolbar-select"
                 value={selectedDept}
                 onChange={(e) => setSelectedDept(e.target.value)}
-                style={{ width: 190, padding: '6px 9px', fontSize: 12 }}
+                style={{ padding: '6px 9px', fontSize: 12 }}
               >
                 <option value="ALL">All Departments</option>
                 {activeDepartments.map((d) => (
@@ -1297,10 +1538,10 @@ export default function AdminDashboard({
 
               <select
                 aria-label="Filter requisitions by priority"
-                className="input"
+                className="input toolbar-select"
                 value={ticketPriorityFilter}
                 onChange={(e) => setTicketPriorityFilter(e.target.value)}
-                style={{ width: 130, padding: '6px 9px', fontSize: 12 }}
+                style={{ padding: '6px 9px', fontSize: 12 }}
               >
                 <option value="ALL">All Priorities</option>
                 <option value="Urgency">Urgency</option>
@@ -1308,7 +1549,7 @@ export default function AdminDashboard({
                 <option value="Normal">Normal</option>
               </select>
 
-              <div style={{ position: 'relative', width: 200 }}>
+              <div className="search-field">
                 <input
                   type="text"
                   className="input"
@@ -1346,87 +1587,246 @@ export default function AdminDashboard({
           {filteredTickets.length === 0 ? (
             <div className="empty">No requisitions match the selected filters.</div>
           ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>TICKET</th>
-                    <th>DEPARTMENT</th>
-                    <th>PARTICULARS</th>
-                    <th>PRIORITY</th>
-                    <th>STATUS</th>
-                    <th>DATE</th>
-                    <th style={{ textAlign: 'right' }}>ACTIONS</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredTickets.map((t) => (
-                    <tr key={t.id}>
-                      <td>
-                        <div className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
-                          {t.id}
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.requesterName}</div>
-                      </td>
-                      <td style={{ fontSize: 12 }}>{t.department}</td>
-                      <td>
-                        <div style={{ fontWeight: 700 }}>{t.items?.[0]?.particulars}</div>
-                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t.items?.[0]?.location}</div>
-                      </td>
-                      <td style={{ fontSize: 12, fontWeight: 700 }}>{t.priority}</td>
-                      <td>
-                        <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
-                          {t.status}
-                        </span>
-                      </td>
-                      <td style={{ color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
-                        {t.date}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: 6 }}>
-                          <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
-                            View
-                          </button>
-                          <button
-                            type="button"
-                            className="btn small secondary"
-                            onClick={() => onOpenPrint(t)}
-                            aria-label={`Print official slip for ${t.id}`}
-                          >
-                            <Printer size={13} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn small secondary"
-                            style={{ color: 'var(--danger)' }}
-                            onClick={() =>
-                              setConfirmState({
-                                type: 'TICKET',
-                                id: t.id,
-                                label: `${t.id} (${t.department})`
-                              })
-                            }
-                            aria-label={`Delete requisition ${t.id}`}
-                          >
-                            <Trash2 size={13} aria-hidden="true" />
-                          </button>
-                        </div>
-                      </td>
+            <>
+              <div className="desktop-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>TICKET</th>
+                      <th>DEPARTMENT</th>
+                      <th>PARTICULARS</th>
+                      <th>PRIORITY</th>
+                      <th>STATUS</th>
+                      <th>DATE</th>
+                      <th style={{ textAlign: 'right' }}>ACTIONS</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {filteredTickets.map((t) => (
+                      <tr key={t.id}>
+                        <td>
+                          <div className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
+                            {t.id}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.requesterName}</div>
+                        </td>
+                        <td style={{ fontSize: 12 }}>{t.department}</td>
+                        <td>
+                          <div style={{ fontWeight: 700 }}>{t.items?.[0]?.particulars}</div>
+                          <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t.items?.[0]?.location}</div>
+                        </td>
+                        <td style={{ fontSize: 12, fontWeight: 700 }}>{t.priority}</td>
+                        <td>
+                          <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
+                            {t.status}
+                          </span>
+                        </td>
+                        <td style={{ color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
+                          {t.date}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: 6 }}>
+                            <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              onClick={() => onDownloadPdf && onDownloadPdf(t)}
+                              aria-label={`Save PDF for ${t.id}`}
+                            >
+                              <FileDown size={13} aria-hidden="true" />
+                              Save PDF
+                            </button>
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              style={{ color: 'var(--danger)' }}
+                              onClick={() =>
+                                setConfirmState({
+                                  type: 'TICKET',
+                                  id: t.id,
+                                  label: `${t.id} (${t.department})`
+                                })
+                              }
+                              aria-label={`Delete requisition ${t.id}`}
+                            >
+                              <Trash2 size={13} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mobile-ticket-list">
+                {filteredTickets.map((t) => (
+                  <div key={t.id} className="mobile-ticket-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)' }}>{t.id}</span>
+                      <span className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--muted)' }}>{t.date}</span>
+                    </div>
+                    <div style={{ fontWeight: 700 }}>{t.items?.[0]?.particulars}</div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t.department} · {t.requesterName}</div>
+                    <div>
+                      <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
+                        {t.status}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                      <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
+                        View
+                      </button>
+                      <button type="button" className="btn small secondary" onClick={() => onDownloadPdf && onDownloadPdf(t)}>
+                        Save PDF
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small secondary"
+                        style={{ color: 'var(--danger)' }}
+                        onClick={() =>
+                          setConfirmState({ type: 'TICKET', id: t.id, label: `${t.id} (${t.department})` })
+                        }
+                        aria-label={`Delete ${t.id}`}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
       )}
 
-      {/* SECTION 4: PROJECT & UI SETTINGS */}
+      {/* SECTION 4: SYSTEM AUDIT LOG */}
+      {activeTab === 'AUDIT' && (
+        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+          <div
+            style={{
+              padding: '16px 20px',
+              borderBottom: '1px solid var(--line)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 12
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <FileClock size={17} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
+                Security &amp; Workflow Audit Trail ({filteredAuditLogs.length})
+              </h3>
+            </div>
+
+            <div className="toolbar-controls">
+              <div className="search-field">
+                <input
+                  type="text"
+                  className="input"
+                  aria-label="Search audit logs"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  style={{ paddingLeft: 32, fontSize: 12, paddingTop: 6, paddingBottom: 6 }}
+                />
+                <Search
+                  size={14}
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: 10,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--muted)',
+                    pointerEvents: 'none'
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="btn small secondary"
+                onClick={handleExportAuditCsv}
+                disabled={filteredAuditLogs.length === 0}
+              >
+                <Download size={13} aria-hidden="true" />
+                Export Audit CSV
+              </button>
+            </div>
+          </div>
+
+          {filteredAuditLogs.length === 0 ? (
+            <div className="empty">No audit events recorded yet.</div>
+          ) : (
+            <>
+              <div className="desktop-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>TIMESTAMP</th>
+                      <th>ACTOR</th>
+                      <th>ACTION</th>
+                      <th>TARGET</th>
+                      <th>DETAILS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredAuditLogs.map((log) => (
+                      <tr key={log.id}>
+                        <td className="tabular-nums" style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+                          {log.at}
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 700, fontSize: 12.5 }}>{log.actor}</div>
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{ROLES[log.role]?.label || log.role}</div>
+                        </td>
+                        <td style={{ fontWeight: 700, color: 'var(--ink)' }}>{log.action}</td>
+                        <td className="mono" style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 700 }}>
+                          {log.target}
+                        </td>
+                        <td style={{ fontSize: 12, color: 'var(--muted)' }}>{log.detail || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mobile-ticket-list">
+                {filteredAuditLogs.map((log) => (
+                  <div key={log.id} className="mobile-ticket-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <span className="mono" style={{ fontSize: 12, fontWeight: 800, color: 'var(--primary)' }}>
+                        {log.target}
+                      </span>
+                      <span className="tabular-nums" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        {log.at}
+                      </span>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>{log.action}</div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      {log.actor} ({ROLES[log.role]?.label || log.role})
+                    </div>
+                    {log.detail && (
+                      <div style={{ fontSize: 12, color: 'var(--ink)' }}>{log.detail}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 5: PROJECT & UI SETTINGS */}
       {activeTab === 'SETTINGS' && (
         <AdminSettingsView
           settings={settings}
           onSaveSettings={onSaveSettings}
           onResetSettings={onResetSettings}
+          onExportSnapshot={onExportSnapshot}
         />
       )}
 
@@ -1474,7 +1874,7 @@ export default function AdminDashboard({
             )}
 
             <form onSubmit={handleCreateUserSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+              <div className="grid-2-col" style={{ marginBottom: 12 }}>
                 <div>
                   <label htmlFor="admin-new-id" className="form-label">Employee ID</label>
                   <input
@@ -1504,16 +1904,28 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              <div style={{ marginBottom: 12 }}>
-                <label htmlFor="admin-new-name" className="form-label">Full Name</label>
-                <input
-                  id="admin-new-name"
-                  type="text"
-                  className="input"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  required
-                />
+              <div className="grid-2-col" style={{ marginBottom: 12 }}>
+                <div>
+                  <label htmlFor="admin-new-name" className="form-label">Full Name</label>
+                  <input
+                    id="admin-new-name"
+                    type="text"
+                    className="input"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="admin-new-email" className="form-label">Email (Optional)</label>
+                  <input
+                    id="admin-new-email"
+                    type="email"
+                    className="input"
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                  />
+                </div>
               </div>
 
               <div style={{ marginBottom: 12 }}>
@@ -1533,7 +1945,7 @@ export default function AdminDashboard({
                 </select>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
+              <div className="grid-2-col" style={{ marginBottom: 18 }}>
                 <div>
                   <label htmlFor="admin-new-mobile" className="form-label">Mobile Number (Optional)</label>
                   <input

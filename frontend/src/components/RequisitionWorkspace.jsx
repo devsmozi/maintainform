@@ -1,12 +1,39 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, ArrowRight, FileDown, Plus, Printer, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FileDown, ImagePlus, Plus, Printer, Trash2 } from 'lucide-react';
 import { DEPARTMENTS, FACILITY_CATEGORIES, PRIORITIES } from '../data/initialData';
 import AtriaFormSlip from './AtriaFormSlip';
 import { printSlipElement } from '../utils/printSlip';
 import { downloadRequisitionPdf } from '../utils/pdfSlip';
 
 const EASE_OUT = [0.23, 1, 0.32, 1];
+
+async function compressAttachment(file) {
+  const rawUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Unable to read selected photo.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Unsupported image format.'));
+    el.src = rawUrl;
+  });
+
+  const maxDim = 900;
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * scale));
+  const h = Math.max(1, Math.round(img.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas.toDataURL('image/jpeg', 0.8);
+}
 
 export default function RequisitionWorkspace({
   currentUser,
@@ -33,7 +60,10 @@ export default function RequisitionWorkspace({
     initialDraft?.priority || settings?.defaultPriority || 'Normal'
   );
   const [mobile, setMobile] = useState(initialDraft?.requesterMobile || currentUser.mobile || '');
-  const [signature, setSignature] = useState(currentUser.name || '');
+  const [signature, setSignature] = useState(initialDraft?.requesterSignature || currentUser.name || '');
+  const [attachments, setAttachments] = useState(
+    Array.isArray(initialDraft?.attachments) ? initialDraft.attachments.slice(0, 2) : []
+  );
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -75,6 +105,45 @@ export default function RequisitionWorkspace({
     ];
   });
 
+  useEffect(() => {
+    setStep('EDIT');
+    setFormError('');
+    setDepartment(
+      initialDraft?.department ||
+        (isPrincipal ? activeDepartments[0] : currentUser.department || activeDepartments[0])
+    );
+    setCategory(
+      initialDraft?.category && activeCategories.includes(initialDraft.category)
+        ? initialDraft.category
+        : activeCategories[0]
+    );
+    setPriority(initialDraft?.priority || settings?.defaultPriority || 'Normal');
+    setMobile(initialDraft?.requesterMobile || currentUser.mobile || '');
+    setSignature(initialDraft?.requesterSignature || currentUser.name || '');
+    setAttachments(Array.isArray(initialDraft?.attachments) ? initialDraft.attachments.slice(0, 2) : []);
+    setItems(
+      initialDraft?.items?.length
+        ? initialDraft.items.map((it, idx) => ({
+            sn: idx + 1,
+            particulars: it.particulars || '',
+            issue: it.issue || '',
+            location: it.location || '',
+            qty: it.qty || '1',
+            remarks: it.remarks || ''
+          }))
+        : [
+            {
+              sn: 1,
+              particulars: '',
+              issue: '',
+              location: '',
+              qty: '1',
+              remarks: ''
+            }
+          ]
+    );
+  }, [initialDraft, isPrincipal, currentUser.department, currentUser.mobile, currentUser.name, settings?.defaultPriority, activeDepartments, activeCategories]);
+
   const deptPrefix = department.split(' ')[0].replace(/[^A-Za-z]/g, '') || 'GEN';
   const refPrefix = settings?.referencePrefix || 'Atria';
   const academicYear = settings?.academicYear || '2026-27';
@@ -111,6 +180,33 @@ export default function RequisitionWorkspace({
     );
   };
 
+  const handleAttachmentPick = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setFormError('');
+    try {
+      const next = [...attachments];
+      for (const file of files) {
+        if (next.length >= 2) break;
+        if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+          setFormError('Photo evidence must be PNG, JPEG, or WebP.');
+          continue;
+        }
+        const dataUrl = await compressAttachment(file);
+        if (dataUrl.length > 340000) {
+          setFormError('Image exceeds 250 KB after compression.');
+          continue;
+        }
+        next.push({ name: file.name.slice(0, 48), dataUrl });
+      }
+      setAttachments(next);
+    } catch (err) {
+      setFormError(err.message || 'Unable to attach photo.');
+    }
+  };
+
   const validItems = items.filter(
     (it) => it.particulars.trim() && it.issue.trim() && it.location.trim()
   );
@@ -127,6 +223,7 @@ export default function RequisitionWorkspace({
     requesterSignature: signature.trim() || currentUser.name,
     requesterMobile: mobile.trim(),
     items: validItems,
+    attachments,
     hodAction: null,
     principalAction: isPrincipal
       ? {
@@ -142,6 +239,17 @@ export default function RequisitionWorkspace({
   const handleGoToPreview = (e) => {
     e.preventDefault();
     setFormError('');
+
+    const partialIndex = items.findIndex((it) => {
+      const hasAny = Boolean(it.particulars.trim() || it.issue.trim() || it.location.trim());
+      const hasAll = Boolean(it.particulars.trim() && it.issue.trim() && it.location.trim());
+      return hasAny && !hasAll;
+    });
+
+    if (partialIndex !== -1) {
+      setFormError(`Complete particulars, issue, and location on Row #${partialIndex + 1} before previewing.`);
+      return;
+    }
 
     if (validItems.length === 0) {
       setFormError('Please enter particulars, nature of the issue, and location for at least one item.');
@@ -166,7 +274,8 @@ export default function RequisitionWorkspace({
         priority,
         requesterMobile: mobile.trim(),
         requesterSignature: signature.trim() || currentUser.name,
-        items: validItems
+        items: validItems,
+        attachments
       });
     } catch (err) {
       setFormError(err.message || 'Submission failed.');
@@ -205,7 +314,7 @@ export default function RequisitionWorkspace({
                 : isPrincipal
                 ? 'Direct Facility Work Order'
                 : initialDraft
-                ? 'Re-raise Maintenance Requisition'
+                ? `Edit & Resubmit Requisition (${initialDraft.id})`
                 : 'New Maintenance Requisition'}
             </h2>
           </div>
@@ -484,6 +593,62 @@ export default function RequisitionWorkspace({
               </div>
             </div>
 
+            {/* Optional Issue Photo Evidence */}
+            <div style={{ marginBottom: 20, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
+                <span className="form-label" style={{ margin: 0 }}>Photo Evidence (Optional, up to 2 photos)</span>
+                {attachments.length < 2 && (
+                  <label className="btn small secondary" style={{ cursor: 'pointer' }}>
+                    <ImagePlus size={13} aria-hidden="true" />
+                    Attach Photo
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleAttachmentPick}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+                )}
+              </div>
+
+              {attachments.length > 0 && (
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                  {attachments.map((att, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 'var(--radius-md)',
+                        padding: 6,
+                        background: 'var(--surface-subtle)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8
+                      }}
+                    >
+                      <img
+                        src={att.dataUrl}
+                        alt={att.name}
+                        referrerPolicy="no-referrer"
+                        style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 6 }}
+                      />
+                      <div style={{ fontSize: 11.5, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {att.name}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label={`Remove ${att.name}`}
+                        style={{ border: 'none', background: 'transparent', color: 'var(--danger)', padding: 4 }}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button type="button" className="btn secondary" onClick={onCancel}>
                 Cancel
@@ -503,7 +668,7 @@ export default function RequisitionWorkspace({
             exit={{ opacity: 0, x: 10 }}
             transition={{ duration: 0.18, ease: EASE_OUT }}
           >
-            <div ref={slipRef} style={{ marginBottom: 18 }}>
+            <div ref={slipRef} className="slip-scroll-wrap" style={{ marginBottom: 18 }}>
               <AtriaFormSlip data={previewTicketData} settings={settings} />
             </div>
 

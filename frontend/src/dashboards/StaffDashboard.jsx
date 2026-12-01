@@ -8,13 +8,17 @@ import {
   Eye,
   FileDown,
   FileText,
+  Lock,
+  RotateCcw,
   Search,
+  ShieldCheck,
   Trash2,
   Wrench,
   XCircle
 } from 'lucide-react';
-import { FACILITY_CATEGORIES, PRIORITIES } from '../data/initialData';
+import { FACILITY_CATEGORIES, PRIORITIES, canStaffDeleteTicket } from '../data/initialData';
 import AlertConfirmDialog from '../components/AlertConfirmDialog';
+import CampusContactsSection from '../components/CampusContactsSection';
 
 function getStageProgress(status = '') {
   if (status.startsWith('Rejected')) return { pct: 100, color: '#dc2626', label: status };
@@ -30,7 +34,7 @@ function getStageProgress(status = '') {
 }
 
 function downloadStaffCsv(rows) {
-  const headers = ['Ticket ID', 'Reference No', 'Date', 'Category', 'Priority', 'Status', 'Particulars', 'Location'];
+  const headers = ['Ticket ID', 'Reference No', 'Date', 'Category', 'Priority', 'Status', 'Particulars', 'Location', 'Verification'];
   const escape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
   const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -47,10 +51,12 @@ function downloadStaffCsv(rows) {
 export default function StaffDashboard({
   currentUser,
   settings,
+  contactsData,
   tickets,
   onOpenTicket,
   onDeleteTicket,
-  onDownloadPdf
+  onDownloadPdf,
+  onResubmitDraft
 }) {
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterCategory, setFilterCategory] = useState('ALL');
@@ -78,7 +84,8 @@ export default function StaffDashboard({
     ).length;
     const resolved = myTickets.filter((t) => t.status === 'Resolved').length;
     const rejected = myTickets.filter((t) => String(t.status || '').startsWith('Rejected')).length;
-    return { total, pendingHod, active, resolved, rejected };
+    const pendingVerify = myTickets.filter((t) => t.status === 'Resolved' && !t.verificationAction?.rating).length;
+    return { total, pendingHod, active, resolved, rejected, pendingVerify };
   }, [myTickets]);
 
   const filteredTickets = useMemo(() => {
@@ -94,6 +101,7 @@ export default function StaffDashboard({
           'Work in Progress'
         ].includes(t.status);
       else if (filterStatus === 'RESOLVED') matchStatus = t.status === 'Resolved';
+      else if (filterStatus === 'VERIFY') matchStatus = t.status === 'Resolved' && !t.verificationAction?.rating;
       else if (filterStatus === 'REJECTED') matchStatus = String(t.status || '').startsWith('Rejected');
 
       const matchCat = filterCategory === 'ALL' || t.category === filterCategory;
@@ -119,7 +127,13 @@ export default function StaffDashboard({
     { key: 'ALL', label: 'All Requisitions', value: counts.total, color: '#3730a3', Icon: ClipboardList },
     { key: 'PENDING_HOD', label: 'Pending HOD Review', value: counts.pendingHod, color: '#b45309', Icon: Clock },
     { key: 'ACTIVE', label: 'Approved & In Facility', value: counts.active, color: '#0369a1', Icon: Wrench },
-    { key: 'RESOLVED', label: 'Resolved', value: counts.resolved, color: '#15803d', Icon: CheckCircle2 }
+    {
+      key: counts.pendingVerify > 0 ? 'VERIFY' : 'RESOLVED',
+      label: counts.pendingVerify > 0 ? `Awaiting Verification (${counts.pendingVerify})` : 'Resolved Orders',
+      value: counts.pendingVerify > 0 ? counts.pendingVerify : counts.resolved,
+      color: '#15803d',
+      Icon: counts.pendingVerify > 0 ? ShieldCheck : CheckCircle2
+    }
   ];
 
   const filterTabs = [
@@ -127,6 +141,7 @@ export default function StaffDashboard({
     { id: 'PENDING_HOD', label: `At HOD (${counts.pendingHod})` },
     { id: 'ACTIVE', label: `In Facility (${counts.active})` },
     { id: 'RESOLVED', label: `Resolved (${counts.resolved})` },
+    ...(counts.pendingVerify > 0 ? [{ id: 'VERIFY', label: `Needs Verify (${counts.pendingVerify})` }] : []),
     { id: 'REJECTED', label: `Rejected (${counts.rejected})` }
   ];
 
@@ -140,7 +155,8 @@ export default function StaffDashboard({
         t.priority,
         t.status,
         t.items?.map((it) => it.particulars).join('; ') || '',
-        t.items?.map((it) => it.location).join('; ') || ''
+        t.items?.map((it) => it.location).join('; ') || '',
+        t.verificationAction?.rating || 'Pending'
       ])
     );
   };
@@ -159,7 +175,7 @@ export default function StaffDashboard({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* 4 Interactive KPI Stat Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
+      <div className="grid-cards-kpi">
         {statCards.map((st) => {
           const IconComp = st.Icon;
           const isActive = filterStatus === st.key;
@@ -221,13 +237,12 @@ export default function StaffDashboard({
             })}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="toolbar-controls">
             <select
               aria-label="Filter by category"
-              className="input"
+              className="input toolbar-select"
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
-              style={{ width: 170, padding: '6px 9px', fontSize: 12 }}
             >
               <option value="ALL">All Categories</option>
               {activeCategories.map((cat) => (
@@ -239,10 +254,9 @@ export default function StaffDashboard({
 
             <select
               aria-label="Filter by priority"
-              className="input"
+              className="input toolbar-select"
               value={filterPriority}
               onChange={(e) => setFilterPriority(e.target.value)}
-              style={{ width: 130, padding: '6px 9px', fontSize: 12 }}
             >
               <option value="ALL">All Priorities</option>
               {PRIORITIES.map((p) => (
@@ -252,7 +266,7 @@ export default function StaffDashboard({
               ))}
             </select>
 
-            <div style={{ position: 'relative', width: 210 }}>
+            <div className="search-field">
               <input
                 type="text"
                 className="input"
@@ -297,130 +311,241 @@ export default function StaffDashboard({
             </div>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>TICKET / REF</th>
-                  <th>PARTICULARS &amp; LOCATION</th>
-                  <th>STAGE PROGRESS</th>
-                  <th>PRIORITY</th>
-                  <th>DATE</th>
-                  <th style={{ textAlign: 'right' }}>ACTIONS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTickets.map((t) => {
-                  const isRejected = String(t.status || '').startsWith('Rejected');
-                  const stage = getStageProgress(t.status);
-                  return (
-                    <tr key={t.id}>
-                      <td style={{ verticalAlign: 'top' }}>
-                        <div className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
-                          {t.id}
-                        </div>
-                        <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                          {t.refNo}
-                        </div>
-                      </td>
-                      <td style={{ verticalAlign: 'top' }}>
-                        <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
-                          {t.items?.[0]?.particulars}
-                          {t.items?.length > 1 && (
-                            <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>
-                              {' '}
-                              (+{t.items.length - 1} more)
-                            </span>
+          <>
+            <div className="desktop-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>TICKET / REF</th>
+                    <th>PARTICULARS &amp; LOCATION</th>
+                    <th>STAGE PROGRESS</th>
+                    <th>PRIORITY</th>
+                    <th>DATE</th>
+                    <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTickets.map((t) => {
+                    const isRejected = String(t.status || '').startsWith('Rejected');
+                    const needsVerify = t.status === 'Resolved' && !t.verificationAction?.rating;
+                    const deletable = canStaffDeleteTicket(t);
+                    const stage = getStageProgress(t.status);
+
+                    return (
+                      <tr key={t.id}>
+                        <td style={{ verticalAlign: 'top' }}>
+                          <div className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
+                            {t.id}
+                          </div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                            {t.refNo}
+                          </div>
+                        </td>
+                        <td style={{ verticalAlign: 'top' }}>
+                          <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
+                            {t.items?.[0]?.particulars}
+                            {t.items?.length > 1 && (
+                              <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>
+                                {' '}
+                                (+{t.items.length - 1} more)
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
+                            {t.items?.[0]?.location} · {t.category}
+                          </div>
+                          {isRejected && (t.hodAction?.remarks || t.principalAction?.remarks) && (
+                            <div style={{ fontSize: 11, color: '#dc2626', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <XCircle size={12} aria-hidden="true" />
+                              {t.principalAction?.remarks || t.hodAction?.remarks}
+                            </div>
                           )}
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
-                          {t.items?.[0]?.location} · {t.category}
-                        </div>
-                        {isRejected && (t.hodAction?.remarks || t.principalAction?.remarks) && (
-                          <div style={{ fontSize: 11, color: '#dc2626', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <XCircle size={12} aria-hidden="true" />
-                            {t.principalAction?.remarks || t.hodAction?.remarks}
+                          {t.verificationAction?.rating && (
+                            <div style={{ fontSize: 11, color: t.verificationAction.rating === 'Satisfactory' ? '#15803d' : '#b45309', marginTop: 4, fontWeight: 700 }}>
+                              Verified: {t.verificationAction.rating}
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ verticalAlign: 'top', minWidth: 185 }}>
+                          <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
+                            {t.status}
+                          </span>
+                          <div style={{ marginTop: 6, height: 5, width: 140, borderRadius: 999, background: 'var(--surface-subtle)', overflow: 'hidden' }}>
+                            <div style={{ width: `${stage.pct}%`, height: '100%', background: stage.color, borderRadius: 999 }} />
                           </div>
-                        )}
-                      </td>
-                      <td style={{ verticalAlign: 'top', minWidth: 180 }}>
-                        <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
-                          {t.status}
-                        </span>
-                        <div style={{ marginTop: 6, height: 5, width: 140, borderRadius: 999, background: 'var(--surface-subtle)', overflow: 'hidden' }}>
-                          <div style={{ width: `${stage.pct}%`, height: '100%', background: stage.color, borderRadius: 999 }} />
-                        </div>
-                        {t.facilityAction?.assignedTechnician && (
-                          <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>
-                            Assigned: {t.facilityAction.assignedTechnician}
+                          {t.facilityAction?.assignedTechnician && (
+                            <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>
+                              Assigned: {t.facilityAction.assignedTechnician}
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ verticalAlign: 'top' }}>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: 6,
+                              background:
+                                t.priority === 'Urgency'
+                                  ? 'rgba(220, 38, 38, 0.1)'
+                                  : t.priority === 'Priority'
+                                  ? 'rgba(180, 83, 9, 0.1)'
+                                  : 'rgba(3, 105, 161, 0.1)',
+                              color:
+                                t.priority === 'Urgency'
+                                  ? '#dc2626'
+                                  : t.priority === 'Priority'
+                                  ? '#b45309'
+                                  : '#0369a1'
+                            }}
+                          >
+                            {t.priority}
+                          </span>
+                        </td>
+                        <td style={{ verticalAlign: 'top', color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
+                          {t.date}
+                        </td>
+                        <td style={{ verticalAlign: 'top', textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {needsVerify && (
+                              <button
+                                type="button"
+                                className="btn small green"
+                                onClick={() => onOpenTicket(t)}
+                              >
+                                <ShieldCheck size={13} aria-hidden="true" />
+                                Verify Work
+                              </button>
+                            )}
+                            {isRejected && onResubmitDraft && (
+                              <button
+                                type="button"
+                                className="btn small"
+                                onClick={() => onResubmitDraft(t)}
+                              >
+                                <RotateCcw size={13} aria-hidden="true" />
+                                Edit &amp; Resubmit
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              onClick={() => onOpenTicket(t)}
+                            >
+                              <Eye size={13} aria-hidden="true" />
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              style={{ color: deletable ? 'var(--danger)' : 'var(--muted)' }}
+                              disabled={!deletable}
+                              title={
+                                deletable
+                                  ? 'Delete requisition'
+                                  : 'Approved or in-progress requisitions cannot be deleted'
+                              }
+                              onClick={() => setDeleteTarget(t)}
+                              aria-label={
+                                deletable
+                                  ? `Delete requisition ${t.id}`
+                                  : `Deletion locked for approved requisition ${t.id}`
+                              }
+                            >
+                              {deletable ? <Trash2 size={13} aria-hidden="true" /> : <Lock size={13} aria-hidden="true" />}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              onClick={() => onDownloadPdf && onDownloadPdf(t)}
+                              aria-label={`Save PDF for ${t.id}`}
+                            >
+                              <FileDown size={13} aria-hidden="true" />
+                              Save PDF
+                            </button>
                           </div>
-                        )}
-                      </td>
-                      <td style={{ verticalAlign: 'top' }}>
-                        <span
-                          style={{
-                            fontSize: 11,
-                            fontWeight: 700,
-                            padding: '3px 8px',
-                            borderRadius: 6,
-                            background:
-                              t.priority === 'Urgency'
-                                ? 'rgba(220, 38, 38, 0.1)'
-                                : t.priority === 'Priority'
-                                ? 'rgba(180, 83, 9, 0.1)'
-                                : 'rgba(3, 105, 161, 0.1)',
-                            color:
-                              t.priority === 'Urgency'
-                                ? '#dc2626'
-                                : t.priority === 'Priority'
-                                ? '#b45309'
-                                : '#0369a1'
-                          }}
-                        >
-                          {t.priority}
-                        </span>
-                      </td>
-                      <td style={{ verticalAlign: 'top', color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Responsive Mobile Card List (<640px) */}
+            <div className="mobile-ticket-list">
+              {filteredTickets.map((t) => {
+                const isRejected = String(t.status || '').startsWith('Rejected');
+                const needsVerify = t.status === 'Resolved' && !t.verificationAction?.rating;
+                const deletable = canStaffDeleteTicket(t);
+                return (
+                  <div key={t.id} className="mobile-ticket-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
+                        {t.id}
+                      </span>
+                      <span className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                         {t.date}
-                      </td>
-                      <td style={{ verticalAlign: 'top', textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: 6 }}>
-                          <button
-                            type="button"
-                            className="btn small secondary"
-                            onClick={() => onOpenTicket(t)}
-                          >
-                            <Eye size={13} aria-hidden="true" />
-                            View
-                          </button>
-                          <button
-                            type="button"
-                            className="btn small secondary"
-                            style={{ color: 'var(--danger)' }}
-                            onClick={() => setDeleteTarget(t)}
-                            aria-label={`Delete requisition ${t.id}`}
-                          >
-                            <Trash2 size={13} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn small secondary"
-                            onClick={() => onDownloadPdf && onDownloadPdf(t)}
-                            aria-label={`Save PDF for ${t.id}`}
-                          >
-                            <FileDown size={13} aria-hidden="true" />
-                            Save PDF
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </span>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>
+                      {t.items?.[0]?.particulars}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      {t.items?.[0]?.location} · {t.priority}
+                    </div>
+                    <div>
+                      <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
+                        {t.status}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                      {needsVerify && (
+                        <button type="button" className="btn small green" onClick={() => onOpenTicket(t)}>
+                          Verify Work
+                        </button>
+                      )}
+                      {isRejected && onResubmitDraft && (
+                        <button type="button" className="btn small" onClick={() => onResubmitDraft(t)}>
+                          Edit &amp; Resubmit
+                        </button>
+                      )}
+                      <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small secondary"
+                        onClick={() => onDownloadPdf && onDownloadPdf(t)}
+                      >
+                        Save PDF
+                      </button>
+                      {deletable && (
+                        <button
+                          type="button"
+                          className="btn small secondary"
+                          style={{ color: 'var(--danger)' }}
+                          onClick={() => setDeleteTarget(t)}
+                          aria-label={`Delete ${t.id}`}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
+
+      <CampusContactsSection
+        contactsData={contactsData}
+        currentUser={currentUser}
+        settings={settings}
+      />
 
       <AnimatePresence>
         {deleteTarget && (

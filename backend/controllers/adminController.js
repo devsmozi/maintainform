@@ -1,27 +1,29 @@
 import {
-  DEPARTMENTS,
   VALID_ROLES,
+  appendAuditLog,
+  hashPassword,
+  publicSettingsView,
   readStore,
-  writeStore,
   sanitizeUser,
-  hashPassword
+  writeStore
 } from '../store/db.js';
 
-export function listUsers(req, res) {
-  const store = readStore();
+export async function listUsers(_req, res) {
+  const store = await readStore();
   return res.json({
     success: true,
     users: store.users.map(sanitizeUser)
   });
 }
 
-export function createUser(req, res) {
-  const { employeeId, name, department, role, password, mobile } = req.body || {};
+export async function createUser(req, res) {
+  const { employeeId, name, department, role, password, mobile, email } = req.body || {};
   const normalizedId = String(employeeId || '').trim().toUpperCase();
   const cleanName = String(name || '').trim();
   const cleanDept = String(department || '').trim();
   const cleanRole = String(role || '').trim().toUpperCase();
   const rawPassword = String(password || '');
+  const cleanEmail = String(email || '').trim();
 
   if (!normalizedId || !cleanName) {
     return res.status(400).json({
@@ -30,7 +32,7 @@ export function createUser(req, res) {
     });
   }
 
-  const store = readStore();
+  const store = await readStore();
   if (!store.settings.departments.includes(cleanDept)) {
     return res.status(400).json({
       success: false,
@@ -67,13 +69,20 @@ export function createUser(req, res) {
     authorized: true,
     passwordHash: hashPassword(rawPassword),
     mobile: String(mobile || '').trim(),
-    email: `${normalizedId.toLowerCase().replace(/[^a-z0-9]/g, '')}@atria.edu`,
+    email: cleanEmail || `${normalizedId.toLowerCase().replace(/[^a-z0-9]/g, '')}@atria.edu`,
     avatarUrl: '',
     joinedDate: new Date().toISOString().split('T')[0]
   };
 
   store.users.unshift(newUser);
-  writeStore(store);
+  appendAuditLog(store, {
+    actor: req.user.name,
+    role: req.user.role,
+    action: 'Provisioned Account',
+    target: `${cleanName} (${normalizedId})`,
+    detail: `Role: ${cleanRole} · ${cleanDept}`
+  });
+  await writeStore(store);
 
   return res.status(201).json({
     success: true,
@@ -81,11 +90,11 @@ export function createUser(req, res) {
   });
 }
 
-export function updateUser(req, res) {
+export async function updateUser(req, res) {
   const targetId = String(req.params.employeeId || '').trim().toUpperCase();
-  const { role, authorized, department, name, mobile, password } = req.body || {};
+  const { role, authorized, department, name, mobile, email, password } = req.body || {};
 
-  const store = readStore();
+  const store = await readStore();
   const idx = store.users.findIndex((u) => u.employeeId.toUpperCase() === targetId);
   if (idx === -1) {
     return res.status(404).json({ success: false, message: 'User account not found.' });
@@ -115,11 +124,19 @@ export function updateUser(req, res) {
     ...(department !== undefined ? { department: String(department).trim() } : {}),
     ...(name !== undefined ? { name: String(name).trim() } : {}),
     ...(mobile !== undefined ? { mobile: String(mobile).trim() } : {}),
+    ...(email !== undefined ? { email: String(email).trim() } : {}),
     ...(password !== undefined ? { passwordHash: hashPassword(password) } : {})
   };
 
   store.users[idx] = updated;
-  writeStore(store);
+  appendAuditLog(store, {
+    actor: req.user.name,
+    role: req.user.role,
+    action: 'Updated User Account',
+    target: `${updated.name} (${updated.employeeId})`,
+    detail: `Role: ${updated.role} · Access: ${updated.authorized ? 'Authorized' : 'Suspended'}${password ? ' · Password Reset' : ''}`
+  });
+  await writeStore(store);
 
   return res.json({
     success: true,
@@ -127,7 +144,7 @@ export function updateUser(req, res) {
   });
 }
 
-export function deleteUser(req, res) {
+export async function deleteUser(req, res) {
   const targetId = String(req.params.employeeId || '').trim().toUpperCase();
   if (targetId === req.user.employeeId.toUpperCase()) {
     return res.status(400).json({
@@ -136,14 +153,53 @@ export function deleteUser(req, res) {
     });
   }
 
-  const store = readStore();
-  const nextUsers = store.users.filter((u) => u.employeeId.toUpperCase() !== targetId);
-  if (nextUsers.length === store.users.length) {
+  const store = await readStore();
+  const target = store.users.find((u) => u.employeeId.toUpperCase() === targetId);
+  if (!target) {
     return res.status(404).json({ success: false, message: 'User account not found.' });
   }
 
-  store.users = nextUsers;
-  writeStore(store);
+  store.users = store.users.filter((u) => u.employeeId.toUpperCase() !== targetId);
+  appendAuditLog(store, {
+    actor: req.user.name,
+    role: req.user.role,
+    action: 'Deleted User Account',
+    target: `${target.name} (${target.employeeId})`,
+    detail: `Role was ${target.role}`
+  });
+  await writeStore(store);
 
   return res.json({ success: true });
+}
+
+export async function listAuditLogs(_req, res) {
+  const store = await readStore();
+  return res.json({
+    success: true,
+    logs: store.auditLogs
+  });
+}
+
+export async function exportSnapshot(req, res) {
+  const store = await readStore();
+  appendAuditLog(store, {
+    actor: req.user.name,
+    role: req.user.role,
+    action: 'Exported System Snapshot',
+    target: 'JSON Backup',
+    detail: `${store.tickets.length} requisitions, ${store.users.length} accounts`
+  });
+  await writeStore(store);
+
+  return res.json({
+    success: true,
+    snapshot: {
+      exportedAt: new Date().toISOString(),
+      settings: publicSettingsView(store),
+      users: store.users.map(sanitizeUser),
+      tickets: store.tickets,
+      preventiveSchedules: store.preventiveSchedules,
+      auditLogs: store.auditLogs
+    }
+  });
 }

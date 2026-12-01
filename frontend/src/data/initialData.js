@@ -22,6 +22,14 @@ export const FACILITY_CATEGORIES = [
   'Campus Safety & Fire Systems'
 ];
 
+export const DEFAULT_TECHNICIANS = [
+  'Ramesh K. (Electrical Team)',
+  'Suresh M. (Plumbing & Water)',
+  'Anil R. (HVAC & AC)',
+  'Prakash N. (IT & AV Support)',
+  'Estate Civil & Carpentry Crew'
+];
+
 export const PRIORITIES = ['Normal', 'Priority', 'Urgency'];
 
 export const ROLES = {
@@ -41,8 +49,33 @@ export const ROLES = {
     label: 'Facility Supervisor',
     badgeColor: '#b45309'
   },
+  ACCOUNTS: {
+    label: 'Accounts Section',
+    badgeColor: '#0f766e'
+  },
   ADMIN: {
     label: 'System Admin',
     badgeColor: '#0f172a'
   }
 };
+
+export function getTicketAgeHours(ticket) {
+  if (!ticket) return 0;
+  const raw = ticket.createdAtIso || ticket.date;
+  const ts = Date.parse(raw);
+  if (Number.isNaN(ts)) return 0;
+  return Math.max(0, Math.floor((Date.now() - ts) / (1000 * 60 * 60)));
+}
+
+export function canStaffDeleteTicket(ticket) {
+  if (!ticket) return false;
+  return (
+    ticket.status === 'Submitted to HOD' ||
+    String(ticket.status || '').startsWith('Rejected')
+  );
+}
+
+export function parseCostAmount(val) {
+  const num = parseFloat(String(val || '').replace(/[^0-9.]/g, ''));
+  return Number.isFinite(num) ? num : 0;
+}
