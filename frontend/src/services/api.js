@@ -31,6 +31,18 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  getMeta: () => request('/api/meta'),
+  getSettings: () => request('/api/settings'),
+  updateSettings: (payload) =>
+    request('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
+  resetSettings: () =>
+    request('/api/settings/reset', {
+      method: 'POST'
+    }),
+
   restoreSession: () => request('/api/auth/me'),
   login: (employeeId, password) =>
     request('/api/auth/login', {
@@ -83,7 +95,8 @@ export const api = {
       method: 'DELETE'
     }),
 
-  // Admin Users
+  // Admin Users & Analytics
+  getAnalytics: () => request('/api/analytics'),
   listUsers: () => request('/api/admin/users'),
   createUser: (payload) =>
     request('/api/admin/users', {

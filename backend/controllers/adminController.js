@@ -30,7 +30,8 @@ export function createUser(req, res) {
     });
   }
 
-  if (!DEPARTMENTS.includes(cleanDept)) {
+  const store = readStore();
+  if (!store.settings.departments.includes(cleanDept)) {
     return res.status(400).json({
       success: false,
       message: 'Please select a valid institutional department.'
@@ -51,7 +52,6 @@ export function createUser(req, res) {
     });
   }
 
-  const store = readStore();
   if (store.users.some((u) => u.employeeId.toUpperCase() === normalizedId)) {
     return res.status(409).json({
       success: false,
@@ -68,6 +68,7 @@ export function createUser(req, res) {
     passwordHash: hashPassword(rawPassword),
     mobile: String(mobile || '').trim(),
     email: `${normalizedId.toLowerCase().replace(/[^a-z0-9]/g, '')}@atria.edu`,
+    avatarUrl: '',
     joinedDate: new Date().toISOString().split('T')[0]
   };
 
@@ -96,7 +97,7 @@ export function updateUser(req, res) {
     return res.status(400).json({ success: false, message: 'Invalid role specified.' });
   }
 
-  if (department !== undefined && !DEPARTMENTS.includes(String(department).trim())) {
+  if (department !== undefined && !store.settings.departments.includes(String(department).trim())) {
     return res.status(400).json({ success: false, message: 'Invalid department specified.' });
   }
 

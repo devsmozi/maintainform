@@ -1,9 +1,8 @@
 import {
-  DEPARTMENTS,
-  SYSTEM_ADMIN_SESSION,
   readStore,
   writeStore,
   sanitizeUser,
+  sanitizeAvatarUrl,
   hashPassword,
   verifyPassword
 } from '../store/db.js';
@@ -14,6 +13,14 @@ import {
 } from '../middleware/auth.js';
 
 export function registerStaff(req, res) {
+  const store = readStore();
+  if (store.settings.allowStaffRegistration === false) {
+    return res.status(403).json({
+      success: false,
+      message: 'Self-registration is currently disabled by the System Administrator.'
+    });
+  }
+
   const { employeeId, name, department, mobile, password } = req.body || {};
   const normalizedId = String(employeeId || '').trim().toUpperCase();
   const cleanName = String(name || '').trim();
@@ -28,7 +35,7 @@ export function registerStaff(req, res) {
     });
   }
 
-  if (!DEPARTMENTS.includes(cleanDept)) {
+  if (!store.settings.departments.includes(cleanDept)) {
     return res.status(400).json({
       success: false,
       message: 'Please select a valid institutional department.'
@@ -49,7 +56,6 @@ export function registerStaff(req, res) {
     });
   }
 
-  const store = readStore();
   if (store.users.some((u) => u.employeeId.toUpperCase() === normalizedId)) {
     return res.status(409).json({
       success: false,
@@ -57,7 +63,6 @@ export function registerStaff(req, res) {
     });
   }
 
-  // Self-registered accounts always start as STAFF
   const newUser = {
     employeeId: normalizedId,
     name: cleanName,
@@ -67,6 +72,7 @@ export function registerStaff(req, res) {
     passwordHash: hashPassword(rawPassword),
     mobile: cleanMobile,
     email: `${normalizedId.toLowerCase().replace(/[^a-z0-9]/g, '')}@atria.edu`,
+    avatarUrl: '',
     joinedDate: new Date().toISOString().split('T')[0]
   };
 
@@ -119,7 +125,8 @@ export function login(req, res) {
 }
 
 export function openAdminPortal(req, res) {
-  const adminUser = { ...SYSTEM_ADMIN_SESSION };
+  const store = readStore();
+  const adminUser = { ...store.adminProfile };
   const token = signSessionToken(adminUser);
   setSessionCookie(res, req, token);
 
@@ -143,7 +150,7 @@ export function getMe(req, res) {
 }
 
 export function updateProfile(req, res) {
-  const { name, mobile, email, password } = req.body || {};
+  const { name, mobile, email, password, avatarUrl } = req.body || {};
   const cleanName = String(name || '').trim();
 
   if (!cleanName) {
@@ -160,19 +167,41 @@ export function updateProfile(req, res) {
     });
   }
 
-  if (req.user.isDirectAdmin) {
-    return res.json({
-      success: true,
-      user: {
-        ...req.user,
-        name: cleanName,
-        mobile: mobile !== undefined ? String(mobile).trim() : req.user.mobile,
-        email: email !== undefined ? String(email).trim() : req.user.email
+  let nextAvatar;
+  if (avatarUrl !== undefined) {
+    if (avatarUrl === '' || avatarUrl === null) {
+      nextAvatar = '';
+    } else {
+      const sanitized = sanitizeAvatarUrl(avatarUrl);
+      if (!sanitized) {
+        return res.status(400).json({
+          success: false,
+          message: 'Profile image must be a valid PNG, JPEG, or WebP image under 250 KB.'
+        });
       }
-    });
+      nextAvatar = sanitized;
+    }
   }
 
   const store = readStore();
+
+  if (req.user.isDirectAdmin) {
+    const updatedAdmin = {
+      ...store.adminProfile,
+      name: cleanName,
+      mobile: mobile !== undefined ? String(mobile).trim() : store.adminProfile.mobile,
+      email: email !== undefined ? String(email).trim() : store.adminProfile.email,
+      ...(nextAvatar !== undefined ? { avatarUrl: nextAvatar } : {})
+    };
+    store.adminProfile = updatedAdmin;
+    writeStore(store);
+
+    return res.json({
+      success: true,
+      user: updatedAdmin
+    });
+  }
+
   const idx = store.users.findIndex(
     (u) => u.employeeId.toUpperCase() === req.user.employeeId.toUpperCase()
   );
@@ -187,6 +216,7 @@ export function updateProfile(req, res) {
     name: cleanName,
     mobile: mobile !== undefined ? String(mobile).trim() : existing.mobile,
     email: email !== undefined ? String(email).trim() : existing.email,
+    ...(nextAvatar !== undefined ? { avatarUrl: nextAvatar } : {}),
     ...(password ? { passwordHash: hashPassword(password) } : {})
   };
 

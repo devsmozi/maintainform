@@ -4,7 +4,10 @@ import { DEPARTMENTS } from '../data/initialData';
 
 const EASE_OUT = [0.23, 1, 0.32, 1];
 
-export default function AuthPage({ onLoginSuccess, onRegisterStaff, onAdminPortalAccess }) {
+export default function AuthPage({ settings, onLoginSuccess, onRegisterStaff, onAdminPortalAccess }) {
+  const departments = settings?.departments?.length ? settings.departments : DEPARTMENTS;
+  const allowRegistration = settings?.allowStaffRegistration !== false;
+
   const [activeTab, setActiveTab] = useState('login');
   const logoClickRef = useRef({ count: 0, timer: null });
 
@@ -15,7 +18,7 @@ export default function AuthPage({ onLoginSuccess, onRegisterStaff, onAdminPorta
 
   const [regEmpId, setRegEmpId] = useState('');
   const [regName, setRegName] = useState('');
-  const [regDept, setRegDept] = useState(DEPARTMENTS[0]);
+  const [regDept, setRegDept] = useState(departments[0]);
   const [regMobile, setRegMobile] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
@@ -114,16 +117,16 @@ export default function AuthPage({ onLoginSuccess, onRegisterStaff, onAdminPorta
         alignItems: 'center',
         justifyContent: 'center',
         padding: '32px 16px',
-        background: '#f8fafc'
+        background: 'var(--bg)'
       }}
     >
       <div
         style={{
           width: '100%',
           maxWidth: 460,
-          background: '#ffffff',
-          borderRadius: 20,
-          boxShadow: '0 16px 40px rgba(15, 23, 42, 0.08)',
+          background: 'var(--surface)',
+          borderRadius: 'var(--radius-xl)',
+          boxShadow: 'var(--shadow-md)',
           border: '1px solid var(--line)',
           padding: '34px 30px'
         }}
@@ -141,7 +144,7 @@ export default function AuthPage({ onLoginSuccess, onRegisterStaff, onAdminPorta
               width: 60,
               height: 60,
               margin: '0 auto 14px',
-              borderRadius: 16,
+              borderRadius: 'var(--radius-lg)',
               background: 'var(--primary)',
               border: 'none',
               display: 'grid',
@@ -167,85 +170,84 @@ export default function AuthPage({ onLoginSuccess, onRegisterStaff, onAdminPorta
               marginBottom: 4
             }}
           >
-            ATRIA INSTITUTE OF TECHNOLOGY
+            {(settings?.institutionName || 'Atria Institute of Technology').toUpperCase()}
           </div>
           <h1
             style={{
               fontSize: 22,
               fontWeight: 800,
-              margin: '0 0 4px',
+              margin: 0,
               color: 'var(--ink)'
             }}
           >
-            FacilityCare Portal
+            {settings?.portalName || 'FacilityCare Portal'}
           </h1>
-          <div style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 500 }}>
-            Anandanagar, Bengaluru · NAAC A++ &amp; NBA Accredited
-          </div>
         </div>
 
         {/* Auth Tabs */}
-        <div
-          role="tablist"
-          aria-label="Authentication Options"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 6,
-            background: '#f1f5f9',
-            padding: 4,
-            borderRadius: 12,
-            marginBottom: 22
-          }}
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'login'}
-            onClick={() => {
-              setActiveTab('login');
-              setLoginError('');
-            }}
+        {allowRegistration && (
+          <div
+            role="tablist"
+            aria-label="Authentication Options"
             style={{
-              border: 'none',
-              padding: '9px 14px',
-              borderRadius: 9,
-              fontWeight: 700,
-              fontSize: 13,
-              background: activeTab === 'login' ? '#ffffff' : 'transparent',
-              color: activeTab === 'login' ? 'var(--primary)' : 'var(--muted)',
-              boxShadow: activeTab === 'login' ? '0 2px 6px rgba(15, 23, 42, 0.08)' : 'none',
-              transition: 'background-color 160ms ease, color 160ms ease'
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 6,
+              background: 'var(--surface-subtle)',
+              padding: 4,
+              borderRadius: 'var(--radius-lg)',
+              marginBottom: 22
             }}
           >
-            Sign In
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'register'}
-            onClick={() => {
-              setActiveTab('register');
-              setRegError('');
-            }}
-            style={{
-              border: 'none',
-              padding: '9px 14px',
-              borderRadius: 9,
-              fontWeight: 700,
-              fontSize: 13,
-              background: activeTab === 'register' ? '#ffffff' : 'transparent',
-              color: activeTab === 'register' ? 'var(--primary)' : 'var(--muted)',
-              boxShadow: activeTab === 'register' ? '0 2px 6px rgba(15, 23, 42, 0.08)' : 'none',
-              transition: 'background-color 160ms ease, color 160ms ease'
-            }}
-          >
-            Staff Registration
-          </button>
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'login'}
+              onClick={() => {
+                setActiveTab('login');
+                setLoginError('');
+              }}
+              style={{
+                border: 'none',
+                padding: '9px 14px',
+                borderRadius: 'var(--radius-md)',
+                fontWeight: 700,
+                fontSize: 13,
+                background: activeTab === 'login' ? 'var(--surface)' : 'transparent',
+                color: activeTab === 'login' ? 'var(--primary)' : 'var(--muted)',
+                boxShadow: activeTab === 'login' ? 'var(--shadow-sm)' : 'none',
+                transition: 'background-color 160ms ease, color 160ms ease'
+              }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'register'}
+              onClick={() => {
+                setActiveTab('register');
+                setRegError('');
+              }}
+              style={{
+                border: 'none',
+                padding: '9px 14px',
+                borderRadius: 'var(--radius-md)',
+                fontWeight: 700,
+                fontSize: 13,
+                background: activeTab === 'register' ? 'var(--surface)' : 'transparent',
+                color: activeTab === 'register' ? 'var(--primary)' : 'var(--muted)',
+                boxShadow: activeTab === 'register' ? 'var(--shadow-sm)' : 'none',
+                transition: 'background-color 160ms ease, color 160ms ease'
+              }}
+            >
+              Staff Registration
+            </button>
+          </div>
+        )}
 
         <AnimatePresence mode="wait" initial={false}>
-          {activeTab === 'login' ? (
+          {activeTab === 'login' || !allowRegistration ? (
             <motion.form
               key="login"
               initial={{ opacity: 0, x: -8 }}
@@ -382,7 +384,7 @@ export default function AuthPage({ onLoginSuccess, onRegisterStaff, onAdminPorta
                   onChange={(e) => setRegDept(e.target.value)}
                   required
                 >
-                  {DEPARTMENTS.map((dept) => (
+                  {departments.map((dept) => (
                     <option key={dept} value={dept}>
                       {dept}
                     </option>

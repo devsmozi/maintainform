@@ -73,6 +73,9 @@ Full-stack institutional maintenance requisition and approval platform for **Atr
 | `PATCH` | `/api/tickets/:id/facility-status` | `FACILITY_SUPERVISOR`, `ADMIN` | Mark `Work in Progress` or `Resolved` |
 | `DELETE` | `/api/tickets/:id` | `ADMIN` | Delete a requisition record |
 | `GET` | `/api/analytics` | `PRINCIPAL`, `ADMIN` | Aggregated campus & department metrics |
+| `GET` | `/api/settings` | Public | Fetch institutional branding, UI theme & lists |
+| `PATCH` | `/api/settings` | `ADMIN` | Update project branding, UI theme, density, lists |
+| `POST` | `/api/settings/reset` | `ADMIN` | Restore default project & UI settings |
 
 ---
 

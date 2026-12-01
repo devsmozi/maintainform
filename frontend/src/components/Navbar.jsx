@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Menu, Plus, Search, Zap } from 'lucide-react';
+import { Menu, Search } from 'lucide-react';
 import { ROLES } from '../data/initialData';
 
 export default function Navbar({
@@ -7,7 +7,6 @@ export default function Navbar({
   tickets = [],
   pageTitle,
   onToggleMobileMenu,
-  onOpenNewRequest,
   onOpenTicket
 }) {
   const [navSearch, setNavSearch] = useState('');
@@ -31,8 +30,9 @@ export default function Navbar({
 
   return (
     <header
+      className="app-navbar no-print"
       style={{
-        background: '#ffffff',
+        background: 'var(--surface)',
         borderBottom: '1px solid var(--line)',
         padding: '12px 24px',
         position: 'sticky',
@@ -81,8 +81,8 @@ export default function Navbar({
                 style={{
                   padding: '8px 32px 8px 12px',
                   fontSize: 12,
-                  borderRadius: 10,
-                  background: '#f8fafc'
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--surface-subtle)'
                 }}
               />
               <Search
@@ -105,8 +105,8 @@ export default function Navbar({
                     top: 'calc(100% + 6px)',
                     right: 0,
                     width: 320,
-                    background: '#ffffff',
-                    borderRadius: 14,
+                    background: 'var(--surface)',
+                    borderRadius: 'var(--radius-lg)',
                     boxShadow: 'var(--shadow-md)',
                     border: '1px solid var(--line)',
                     padding: 6,
@@ -132,13 +132,14 @@ export default function Navbar({
                           width: '100%',
                           textAlign: 'left',
                           padding: '8px 10px',
-                          borderRadius: 10,
+                          borderRadius: 'var(--radius-md)',
                           border: 'none',
                           background: 'transparent',
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
-                          gap: 8
+                          gap: 8,
+                          color: 'var(--ink)'
                         }}
                       >
                         <div>
@@ -158,27 +159,6 @@ export default function Navbar({
                 </div>
               )}
             </div>
-          )}
-
-          {(currentUser.role === 'STAFF' || currentUser.role === 'PRINCIPAL') && (
-            <button
-              type="button"
-              className="btn small"
-              onClick={onOpenNewRequest}
-              style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-            >
-              {currentUser.role === 'PRINCIPAL' ? (
-                <>
-                  <Zap size={14} aria-hidden="true" />
-                  Direct Work Order
-                </>
-              ) : (
-                <>
-                  <Plus size={14} aria-hidden="true" />
-                  Raise Requisition
-                </>
-              )}
-            </button>
           )}
         </div>
       </div>

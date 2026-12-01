@@ -7,14 +7,12 @@ import {
   GraduationCap,
   Printer,
   Search,
-  Wrench,
-  Zap
+  Wrench
 } from 'lucide-react';
 import { DEPARTMENTS } from '../data/initialData';
 
 export default function PrincipalDashboard({
   tickets,
-  onOpenNewRequest,
   onOpenTicket,
   onOpenPrint
 }) {
@@ -110,25 +108,6 @@ export default function PrincipalDashboard({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* Executive Header */}
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--primary)', letterSpacing: '0.04em' }}>
-            OFFICE OF THE PRINCIPAL · AIT BENGALURU
-          </div>
-          <h2 style={{ margin: '4px 0 4px', fontSize: 20, fontWeight: 800, color: 'var(--ink)' }}>
-            Campus Maintenance Analytics &amp; Direct Orders
-          </h2>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
-            Monitor all academic departments through interactive charts, sanction escalated requests, or issue direct facility orders.
-          </p>
-        </div>
-
-        <button type="button" className="btn" onClick={onOpenNewRequest}>
-          <Zap size={15} aria-hidden="true" />
-          Raise Direct Facility Order
-        </button>
-      </div>
 
       {/* KPI Stat Filter Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
@@ -159,8 +138,8 @@ export default function PrincipalDashboard({
         <div
           className="card"
           style={{
-            border: '1.5px solid rgba(55, 48, 163, 0.25)',
-            background: '#eef2ff'
+            border: '1.5px solid rgba(55, 48, 163, 0.28)',
+            background: 'var(--primary-soft)'
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
@@ -177,7 +156,7 @@ export default function PrincipalDashboard({
               <div
                 key={t.id}
                 style={{
-                  background: '#ffffff',
+                  background: 'var(--surface)',
                   border: '1px solid var(--line)',
                   borderRadius: 14,
                   padding: 14,
@@ -269,7 +248,7 @@ export default function PrincipalDashboard({
                       {d.resolved}/{d.total} resolved
                     </span>
                   </div>
-                  <div style={{ height: 8, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
+                  <div style={{ height: 8, background: 'var(--surface-subtle)', borderRadius: 999, overflow: 'hidden' }}>
                     <div
                       style={{
                         width: `${d.total > 0 ? Math.max(6, totalPct) : 0}%`,
@@ -318,7 +297,7 @@ export default function PrincipalDashboard({
                     padding: 12,
                     borderRadius: 12,
                     border: `1px solid ${selectedStatus === stage.filter ? stage.color : 'var(--line)'}`,
-                    background: '#f8fafc'
+                    background: 'var(--surface-subtle)'
                   }}
                 >
                   <div className="tabular-nums" style={{ fontSize: 22, fontWeight: 800, color: stage.color }}>
@@ -355,7 +334,7 @@ export default function PrincipalDashboard({
                       padding: '8px 10px',
                       borderRadius: 10,
                       border: `1.5px solid ${active ? p.color : 'var(--line)'}`,
-                      background: active ? p.color : '#ffffff',
+                      background: active ? p.color : 'var(--surface)',
                       color: active ? '#ffffff' : p.color,
                       fontWeight: 700,
                       fontSize: 12
@@ -420,7 +399,7 @@ export default function PrincipalDashboard({
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
-                <tr style={{ background: '#f8fafc', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
+                <tr style={{ background: 'var(--table-head)', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>TICKET</th>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>DEPARTMENT</th>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>PARTICULARS</th>
@@ -456,7 +435,7 @@ export default function PrincipalDashboard({
                     <td style={{ padding: '12px 16px', textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', gap: 6 }}>
                         <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
-                          {t.status === 'HOD Approved - Sent to Principal' ? 'Sanction' : 'Track'}
+                          {t.status === 'HOD Approved - Sent to Principal' ? 'Sanction' : 'View'}
                         </button>
                         <button
                           type="button"

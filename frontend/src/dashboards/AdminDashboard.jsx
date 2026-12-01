@@ -1,29 +1,79 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import {
+  Activity,
+  ArrowUpRight,
   BarChart3,
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
   KeyRound,
-  PieChart,
   Printer,
   Search,
   ShieldCheck,
   Trash2,
   UserPlus,
-  Users,
   X
 } from 'lucide-react';
-import { DEPARTMENTS, ROLES } from '../data/initialData';
+import { DEPARTMENTS, FACILITY_CATEGORIES, ROLES } from '../data/initialData';
 import ModalShell from '../components/ModalShell';
 import AlertConfirmDialog from '../components/AlertConfirmDialog';
+import AdminSettingsView from '../components/AdminSettingsView';
 
 const VALID_ROLE_KEYS = ['STAFF', 'HOD', 'PRINCIPAL', 'FACILITY_SUPERVISOR', 'ADMIN'];
+
+const STAGE_DEFINITIONS = [
+  { key: 'HOD', label: 'At HOD Review', color: '#d97706', match: (t) => t.status === 'Submitted to HOD' },
+  { key: 'PRINCIPAL', label: 'At Principal Desk', color: '#6366f1', match: (t) => t.status === 'HOD Approved - Sent to Principal' },
+  {
+    key: 'FACILITY',
+    label: 'Facility & WIP',
+    color: '#0284c7',
+    match: (t) =>
+      t.status === 'HOD Approved - Sent to Facility' ||
+      t.status === 'Direct Request to Facility' ||
+      t.status === 'Work in Progress'
+  },
+  { key: 'RESOLVED', label: 'Resolved', color: '#16a34a', match: (t) => t.status === 'Resolved' },
+  { key: 'REJECTED', label: 'Rejected', color: '#dc2626', match: (t) => String(t.status || '').startsWith('Rejected') }
+];
+
+function downloadCsv(filename, headers, rows) {
+  const escape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function shortenDeptName(dept) {
+  return String(dept || '')
+    .replace('Computer Science and Engineering', 'CSE')
+    .replace('Information Science and Engineering', 'ISE')
+    .replace('Electronics and Communication Engineering', 'ECE')
+    .replace('Mechanical Engineering', 'ME')
+    .replace('Civil Engineering', 'Civil')
+    .replace('Artificial Intelligence & Machine Learning', 'AI & ML')
+    .replace('Data Science & Engineering', 'Data Sci.')
+    .replace('Master of Business Administration (MBA)', 'MBA')
+    .replace('Master of Computer Applications (MCA)', 'MCA')
+    .replace('Administration & Central Library', 'Admin')
+    .replace('Campus Hostel & Estate Maintenance', 'Estate');
+}
 
 export default function AdminDashboard({
   activeTab = 'ANALYTICS',
   onSelectTab,
+  settings,
+  onSaveSettings,
+  onResetSettings,
   tickets,
   users,
   onCreateUser,
@@ -33,14 +83,28 @@ export default function AdminDashboard({
   onDeleteTicket,
   onOpenPrint
 }) {
+  const activeDepartments = settings?.departments?.length ? settings.departments : DEPARTMENTS;
+  const activeCategories = settings?.categories?.length ? settings.categories : FACILITY_CATEGORIES;
+
+  // Analytics & Filter State
+  const [timeWindow, setTimeWindow] = useState('ALL'); // ALL | 30D | 7D
   const [selectedDept, setSelectedDept] = useState('ALL');
+  const [chartMode, setChartMode] = useState('DEPARTMENTS'); // DEPARTMENTS | TIMELINE
+  const [matrixMode, setMatrixMode] = useState('DEPARTMENTS'); // DEPARTMENTS | CATEGORIES
+  const [hoveredBarIdx, setHoveredBarIdx] = useState(null);
+  const [activeStageKey, setActiveStageKey] = useState(null);
+
+  // Users & Tickets Filters
   const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState('ALL');
+  const [ticketStatusFilter, setTicketStatusFilter] = useState('ALL');
+  const [ticketPriorityFilter, setTicketPriorityFilter] = useState('ALL');
 
   // Create Role Account modal state
   const [showCreateUser, setShowCreateUser] = useState(false);
   const [newEmpId, setNewEmpId] = useState('');
   const [newName, setNewName] = useState('');
-  const [newDept, setNewDept] = useState(DEPARTMENTS[0]);
+  const [newDept, setNewDept] = useState(activeDepartments[0]);
   const [newRole, setNewRole] = useState('HOD');
   const [newMobile, setNewMobile] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -54,111 +118,252 @@ export default function AdminDashboard({
   const [resetBusy, setResetBusy] = useState(false);
 
   // Destructive confirmation state
-  const [confirmState, setConfirmState] = useState(null); // { type: 'USER' | 'TICKET', id, label }
+  const [confirmState, setConfirmState] = useState(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const stats = useMemo(() => {
-    const total = tickets.length;
-    const underHod = tickets.filter((t) => t.status === 'Submitted to HOD').length;
-    const atPrincipal = tickets.filter((t) => t.status === 'HOD Approved - Sent to Principal').length;
-    const atFacility = tickets.filter(
+  // Scoped tickets for Analytics
+  const analyticsTickets = useMemo(() => {
+    const now = Date.now();
+    return tickets.filter((t) => {
+      if (selectedDept !== 'ALL' && t.department !== selectedDept) return false;
+      if (timeWindow !== 'ALL' && t.date) {
+        const ts = Date.parse(t.date);
+        if (!Number.isNaN(ts)) {
+          const maxDays = timeWindow === '7D' ? 7 : 30;
+          if (now - ts > maxDays * 24 * 60 * 60 * 1000) return false;
+        }
+      }
+      return true;
+    });
+  }, [tickets, selectedDept, timeWindow]);
+
+  const kpis = useMemo(() => {
+    const total = analyticsTickets.length;
+    const underHod = analyticsTickets.filter((t) => t.status === 'Submitted to HOD').length;
+    const atPrincipal = analyticsTickets.filter((t) => t.status === 'HOD Approved - Sent to Principal').length;
+    const atFacility = analyticsTickets.filter(
       (t) =>
         t.status === 'HOD Approved - Sent to Facility' ||
         t.status === 'Direct Request to Facility' ||
         t.status === 'Work in Progress'
     ).length;
-    const resolved = tickets.filter((t) => t.status === 'Resolved').length;
-    const rejected = tickets.filter((t) => String(t.status || '').startsWith('Rejected')).length;
+    const resolved = analyticsTickets.filter((t) => t.status === 'Resolved').length;
+    const rejected = analyticsTickets.filter((t) => String(t.status || '').startsWith('Rejected')).length;
+    const openPipeline = underHod + atPrincipal + atFacility;
     const resolutionRate = total > 0 ? Math.round((resolved / total) * 100) : 0;
+    const authorizedUsers = users.filter((u) => u.authorized !== false).length;
 
     return {
       total,
-      underHod,
-      atPrincipal,
-      atFacility,
+      openPipeline,
       resolved,
       rejected,
-      resolutionRate
+      resolutionRate,
+      authorizedUsers,
+      suspendedUsers: users.length - authorizedUsers
     };
-  }, [tickets]);
+  }, [analyticsTickets, users]);
 
-  const deptAnalytics = useMemo(() => {
-    return DEPARTMENTS.map((dept) => {
-      const deptTickets = tickets.filter((t) => t.department === dept);
-      const resolved = deptTickets.filter((t) => t.status === 'Resolved').length;
+  // Department Performance Matrix
+  const deptBreakdown = useMemo(() => {
+    return activeDepartments.map((dept) => {
+      const list = analyticsTickets.filter((t) => t.department === dept);
+      const hod = list.filter((t) => t.status === 'Submitted to HOD').length;
+      const principal = list.filter((t) => t.status === 'HOD Approved - Sent to Principal').length;
+      const facility = list.filter(
+        (t) =>
+          t.status === 'HOD Approved - Sent to Facility' ||
+          t.status === 'Direct Request to Facility' ||
+          t.status === 'Work in Progress'
+      ).length;
+      const resolved = list.filter((t) => t.status === 'Resolved').length;
+      const rejected = list.filter((t) => String(t.status || '').startsWith('Rejected')).length;
+      const total = list.length;
       return {
-        dept,
-        shortName: dept
-          .replace('Engineering', 'Engg.')
-          .replace('Artificial Intelligence & Machine Learning', 'AI & ML')
-          .replace('Master of Business Administration (MBA)', 'MBA')
-          .replace('Master of Computer Applications (MCA)', 'MCA')
-          .replace('Administration & Central Library', 'Admin & Library')
-          .replace('Campus Hostel & Estate Maintenance', 'Hostel & Estate'),
-        total: deptTickets.length,
-        resolved
+        name: dept,
+        short: shortenDeptName(dept),
+        total,
+        hod,
+        principal,
+        facility,
+        resolved,
+        rejected,
+        rate: total > 0 ? Math.round((resolved / total) * 100) : 0
       };
     }).sort((a, b) => b.total - a.total);
-  }, [tickets]);
+  }, [activeDepartments, analyticsTickets]);
 
-  const maxDeptTotal = Math.max(1, ...deptAnalytics.map((d) => d.total));
+  const categoryBreakdown = useMemo(() => {
+    return activeCategories.map((cat) => {
+      const list = analyticsTickets.filter((t) => t.category === cat);
+      const hod = list.filter((t) => t.status === 'Submitted to HOD').length;
+      const principal = list.filter((t) => t.status === 'HOD Approved - Sent to Principal').length;
+      const facility = list.filter(
+        (t) =>
+          t.status === 'HOD Approved - Sent to Facility' ||
+          t.status === 'Direct Request to Facility' ||
+          t.status === 'Work in Progress'
+      ).length;
+      const resolved = list.filter((t) => t.status === 'Resolved').length;
+      const rejected = list.filter((t) => String(t.status || '').startsWith('Rejected')).length;
+      const total = list.length;
+      return {
+        name: cat,
+        short: cat.split('&')[0].trim(),
+        total,
+        hod,
+        principal,
+        facility,
+        resolved,
+        rejected,
+        rate: total > 0 ? Math.round((resolved / total) * 100) : 0
+      };
+    }).sort((a, b) => b.total - a.total);
+  }, [activeCategories, analyticsTickets]);
 
-  const urgencyStats = useMemo(() => {
-    const total = Math.max(1, tickets.length);
-    return [
-      { key: 'Urgency', count: tickets.filter((t) => t.priority === 'Urgency').length, color: '#dc2626' },
-      { key: 'Priority', count: tickets.filter((t) => t.priority === 'Priority').length, color: '#b45309' },
-      { key: 'Normal', count: tickets.filter((t) => t.priority === 'Normal').length, color: '#0369a1' }
-    ].map((u) => ({ ...u, pct: Math.round((u.count / total) * 100) }));
-  }, [tickets]);
+  // Daily Submission & Resolution Series
+  const timelineSeries = useMemo(() => {
+    const map = new Map();
+    analyticsTickets.forEach((t) => {
+      const d = t.date || 'Unknown';
+      const entry = map.get(d) || { label: d, short: d.slice(5), total: 0, resolved: 0 };
+      entry.total += 1;
+      if (t.status === 'Resolved') entry.resolved += 1;
+      map.set(d, entry);
+    });
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label)).slice(-10);
+  }, [analyticsTickets]);
 
-  // SVG Donut segments for Workflow Stage Breakdown
-  const donutSegments = useMemo(() => {
-    const raw = [
-      { label: 'At HOD Review', value: stats.underHod, color: '#d97706' },
-      { label: 'At Principal Desk', value: stats.atPrincipal, color: '#6d28d9' },
-      { label: 'Facility Execution', value: stats.atFacility, color: '#0369a1' },
-      { label: 'Resolved', value: stats.resolved, color: '#15803d' },
-      { label: 'Rejected', value: stats.rejected, color: '#dc2626' }
-    ];
-    const sum = raw.reduce((acc, s) => acc + s.value, 0);
-    const radius = 56;
+  const barChartData = useMemo(() => {
+    if (chartMode === 'TIMELINE') {
+      return timelineSeries.map((d) => ({
+        key: d.label,
+        label: d.short,
+        fullLabel: d.label,
+        total: d.total,
+        resolved: d.resolved
+      }));
+    }
+    return deptBreakdown.slice(0, 8).map((d) => ({
+      key: d.name,
+      label: d.short,
+      fullLabel: d.name,
+      total: d.total,
+      resolved: d.resolved
+    }));
+  }, [chartMode, timelineSeries, deptBreakdown]);
+
+  const maxChartVal = Math.max(1, ...barChartData.map((b) => b.total));
+
+  // Ring Chart Calculations
+  const stageRing = useMemo(() => {
+    const radius = 58;
     const circumference = 2 * Math.PI * radius;
+    const raw = STAGE_DEFINITIONS.map((st) => ({
+      ...st,
+      value: analyticsTickets.filter(st.match).length
+    }));
+    const sum = raw.reduce((acc, s) => acc + s.value, 0);
     let offset = 0;
     const arcs = raw.map((seg) => {
+      const pct = sum > 0 ? Math.round((seg.value / sum) * 100) : 0;
       const length = sum > 0 ? (seg.value / sum) * circumference : 0;
-      const item = { ...seg, length, offset };
+      const item = { ...seg, pct, length, offset };
       offset += length;
       return item;
     });
-    return { radius, circumference, sum, arcs };
-  }, [stats]);
+    const focused = arcs.find((a) => a.key === activeStageKey) || null;
+    return { radius, circumference, sum, arcs, focused };
+  }, [analyticsTickets, activeStageKey]);
 
+  // Recent Real Activity Feed
+  const recentActivity = useMemo(() => {
+    const events = [];
+    analyticsTickets.forEach((t) => {
+      (t.timeline || []).forEach((ev, idx) => {
+        events.push({
+          id: `${t.id}-${idx}`,
+          ticket: t,
+          at: ev.at || t.date,
+          action: ev.action,
+          by: ev.by,
+          department: t.department
+        });
+      });
+    });
+    return events.slice(0, 6);
+  }, [analyticsTickets]);
+
+  // Filtered Users & Tickets
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter(
-      (u) =>
+    return users.filter((u) => {
+      if (roleFilter !== 'ALL' && u.role !== roleFilter) return false;
+      if (selectedDept !== 'ALL' && u.department !== selectedDept) return false;
+      if (!q) return true;
+      return (
         u.employeeId.toLowerCase().includes(q) ||
         u.name.toLowerCase().includes(q) ||
         u.department.toLowerCase().includes(q) ||
         u.role.toLowerCase().includes(q)
-    );
-  }, [users, searchQuery]);
+      );
+    });
+  }, [users, roleFilter, selectedDept, searchQuery]);
 
   const filteredTickets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tickets.filter((t) => {
-      const matchDept = selectedDept === 'ALL' || t.department === selectedDept;
-      const matchQuery =
-        !q ||
+      if (selectedDept !== 'ALL' && t.department !== selectedDept) return false;
+      if (ticketPriorityFilter !== 'ALL' && t.priority !== ticketPriorityFilter) return false;
+      if (ticketStatusFilter !== 'ALL') {
+        const def = STAGE_DEFINITIONS.find((s) => s.key === ticketStatusFilter);
+        if (def && !def.match(t)) return false;
+      }
+      if (!q) return true;
+      return (
         t.id.toLowerCase().includes(q) ||
         t.department.toLowerCase().includes(q) ||
         t.requesterName.toLowerCase().includes(q) ||
-        t.items?.some((it) => it.particulars.toLowerCase().includes(q));
-      return matchDept && matchQuery;
+        t.items?.some((it) => it.particulars.toLowerCase().includes(q) || it.location.toLowerCase().includes(q))
+      );
     });
-  }, [tickets, selectedDept, searchQuery]);
+  }, [tickets, selectedDept, ticketPriorityFilter, ticketStatusFilter, searchQuery]);
+
+  const handleExportTicketsCsv = () => {
+    downloadCsv(
+      `atria-requisitions-${new Date().toISOString().split('T')[0]}.csv`,
+      ['Ticket ID', 'Reference No', 'Date', 'Department', 'Category', 'Priority', 'Requester', 'Status', 'Particulars', 'Location'],
+      analyticsTickets.map((t) => [
+        t.id,
+        t.refNo,
+        t.date,
+        t.department,
+        t.category,
+        t.priority,
+        `${t.requesterName} (${t.requesterId})`,
+        t.status,
+        t.items?.map((i) => i.particulars).join('; ') || '',
+        t.items?.map((i) => i.location).join('; ') || ''
+      ])
+    );
+  };
+
+  const handleExportUsersCsv = () => {
+    downloadCsv(
+      `atria-users-${new Date().toISOString().split('T')[0]}.csv`,
+      ['Employee ID', 'Name', 'Role', 'Department', 'Mobile', 'Email', 'Status', 'Joined Date'],
+      filteredUsers.map((u) => [
+        u.employeeId,
+        u.name,
+        ROLES[u.role]?.label || u.role,
+        u.department,
+        u.mobile || '',
+        u.email || '',
+        u.authorized !== false ? 'Authorized' : 'Suspended',
+        u.joinedDate || ''
+      ])
+    );
+  };
 
   const handleCreateUserSubmit = async (e) => {
     e.preventDefault();
@@ -220,224 +425,586 @@ export default function AdminDashboard({
     }
   };
 
+  const drillToTickets = (dept = 'ALL', stageKey = 'ALL') => {
+    setSelectedDept(dept);
+    setTicketStatusFilter(stageKey);
+    if (onSelectTab) onSelectTab('TICKETS');
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* Top Control Header */}
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--primary)', letterSpacing: '0.04em' }}>
-            SYSTEM ADMINISTRATION &amp; ACCESS CONTROL
-          </div>
-          <h2 style={{ margin: '4px 0 4px', fontSize: 20, fontWeight: 800, color: 'var(--ink)' }}>
-            Institutional Governance Console
-          </h2>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
-            Create role accounts directly (HOD, Principal, Facility Supervisor, Staff), control authorization, and monitor all departments.
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {[
-            { id: 'ANALYTICS', label: 'Analytics', Icon: BarChart3 },
-            { id: 'USERS', label: `Users (${users.length})`, Icon: Users },
-            { id: 'TICKETS', label: `Requisitions (${tickets.length})`, Icon: ClipboardList }
-          ].map((tab) => {
-            const IconComp = tab.Icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                className={`btn small ${active ? '' : 'secondary'}`}
-                onClick={() => onSelectTab && onSelectTab(tab.id)}
-              >
-                <IconComp size={14} aria-hidden="true" />
-                <span className="tabular-nums">{tab.label}</span>
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            className="btn small green"
-            onClick={() => {
-              setUserFormError('');
-              setShowCreateUser(true);
-            }}
-          >
-            <UserPlus size={14} aria-hidden="true" />
-            Create Role Account
-          </button>
-        </div>
-      </div>
-
-      {/* VIEW 1: ANALYTICS */}
+      {/* SECTION 1: CLEAN INTERACTIVE ANALYTICS */}
       {activeTab === 'ANALYTICS' && (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14 }}>
-            {[
-              { label: 'Total Requisitions', value: stats.total, color: '#3730a3', Icon: ClipboardList },
-              { label: 'Active in Workflow', value: stats.underHod + stats.atPrincipal + stats.atFacility, color: '#b45309', Icon: Clock },
-              { label: `Resolved (${stats.resolutionRate}%)`, value: stats.resolved, color: '#15803d', Icon: CheckCircle2 },
-              { label: 'Registered Accounts', value: users.length, color: '#0369a1', Icon: ShieldCheck }
-            ].map((card) => {
-              const IconComp = card.Icon;
-              return (
-                <div key={card.label} className="card stat" style={{ '--stat-color': card.color, cursor: 'default' }}>
-                  <div className="stat-icon" aria-hidden="true">
-                    <IconComp size={18} />
-                  </div>
-                  <h3 className="tabular-nums">{card.value}</h3>
-                  <p>{card.label}</p>
-                </div>
-              );
-            })}
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18 }}>
-            {/* Department Workload Chart */}
-            <div className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <BarChart3 size={17} style={{ color: 'var(--primary)' }} aria-hidden="true" />
-                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>All-Department Workload</h3>
-                </div>
-                {selectedDept !== 'ALL' && (
-                  <button type="button" className="btn small secondary" onClick={() => setSelectedDept('ALL')}>
-                    All Departments
-                  </button>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                {deptAnalytics.map((d) => {
-                  const pct = Math.round((d.total / maxDeptTotal) * 100);
-                  const resolvedRatio = d.total > 0 ? Math.round((d.resolved / d.total) * 100) : 0;
-                  const active = selectedDept === d.dept;
+          {/* Single-Row Analytics Toolbar */}
+          <div
+            className="card"
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 12,
+              padding: '14px 20px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  padding: 3,
+                  background: 'var(--surface-subtle)',
+                  borderRadius: 'var(--radius-md)',
+                  gap: 2
+                }}
+              >
+                {[
+                  { id: 'ALL', label: 'All Time' },
+                  { id: '30D', label: '30 Days' },
+                  { id: '7D', label: '7 Days' }
+                ].map((win) => {
+                  const active = timeWindow === win.id;
                   return (
                     <button
-                      key={d.dept}
+                      key={win.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedDept(active ? 'ALL' : d.dept);
-                        if (!active && onSelectTab) onSelectTab('TICKETS');
-                      }}
+                      aria-pressed={active}
+                      onClick={() => setTimeWindow(win.id)}
                       style={{
-                        textAlign: 'left',
-                        width: '100%',
-                        border: `1px solid ${active ? 'var(--primary)' : 'transparent'}`,
-                        background: active ? 'var(--primary-soft)' : 'transparent',
-                        borderRadius: 10,
-                        padding: '6px 8px'
+                        border: 'none',
+                        padding: '6px 12px',
+                        borderRadius: 7,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: active ? 'var(--surface)' : 'transparent',
+                        color: active ? 'var(--ink)' : 'var(--muted)',
+                        boxShadow: active ? 'var(--shadow-sm)' : 'none'
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
-                        <span style={{ fontWeight: 700, color: 'var(--ink)' }}>{d.shortName}</span>
-                        <span className="tabular-nums" style={{ color: 'var(--muted)', fontWeight: 700 }}>
-                          {d.resolved}/{d.total}
-                        </span>
-                      </div>
-                      <div style={{ height: 8, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
-                        <div
-                          style={{
-                            width: `${d.total > 0 ? Math.max(6, pct) : 0}%`,
-                            height: '100%',
-                            background: 'var(--primary)',
-                            borderRadius: 999,
-                            overflow: 'hidden'
-                          }}
-                        >
-                          <div style={{ width: `${resolvedRatio}%`, height: '100%', background: '#15803d' }} />
-                        </div>
-                      </div>
+                      {win.label}
                     </button>
                   );
                 })}
               </div>
+
+              <select
+                aria-label="Filter analytics by department"
+                className="input"
+                value={selectedDept}
+                onChange={(e) => setSelectedDept(e.target.value)}
+                style={{ width: 230, padding: '7px 10px', fontSize: 12 }}
+              >
+                <option value="ALL">All Departments ({activeDepartments.length})</option>
+                {activeDepartments.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {/* SVG Donut + Urgency Bars */}
-            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-                  <PieChart size={17} style={{ color: 'var(--primary)' }} aria-hidden="true" />
-                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Workflow Stage Breakdown</h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="btn small secondary"
+                onClick={handleExportTicketsCsv}
+                disabled={analyticsTickets.length === 0}
+              >
+                <Download size={14} aria-hidden="true" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setUserFormError('');
+                  setNewDept(activeDepartments[0]);
+                  setShowCreateUser(true);
+                }}
+              >
+                <UserPlus size={14} aria-hidden="true" />
+                Create Role Account
+              </button>
+            </div>
+          </div>
+
+          {/* Clean 4-Metric KPI Strip */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
+            <button
+              type="button"
+              className="card stat"
+              onClick={() => drillToTickets(selectedDept, 'ALL')}
+              style={{ '--stat-color': 'var(--primary)' }}
+            >
+              <div className="stat-icon" aria-hidden="true">
+                <ClipboardList size={18} />
+              </div>
+              <h3 className="tabular-nums">{kpis.total}</h3>
+              <p>Total Requisitions</p>
+            </button>
+
+            <button
+              type="button"
+              className="card stat"
+              onClick={() => drillToTickets(selectedDept, 'FACILITY')}
+              style={{ '--stat-color': '#d97706' }}
+            >
+              <div className="stat-icon" aria-hidden="true">
+                <Clock size={18} />
+              </div>
+              <h3 className="tabular-nums">{kpis.openPipeline}</h3>
+              <p>Active in Workflow</p>
+            </button>
+
+            <button
+              type="button"
+              className="card stat"
+              onClick={() => drillToTickets(selectedDept, 'RESOLVED')}
+              style={{ '--stat-color': '#16a34a' }}
+            >
+              <div className="stat-icon" aria-hidden="true">
+                <CheckCircle2 size={18} />
+              </div>
+              <h3 className="tabular-nums">{kpis.resolutionRate}%</h3>
+              <p>Resolved ({kpis.resolved} closed)</p>
+            </button>
+
+            <button
+              type="button"
+              className="card stat"
+              onClick={() => onSelectTab && onSelectTab('USERS')}
+              style={{ '--stat-color': '#0284c7' }}
+            >
+              <div className="stat-icon" aria-hidden="true">
+                <ShieldCheck size={18} />
+              </div>
+              <h3 className="tabular-nums">{kpis.authorizedUsers}</h3>
+              <p>Authorized Accounts ({kpis.suspendedUsers} suspended)</p>
+            </button>
+          </div>
+
+          {/* Main Interactive Charts Grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.55fr) minmax(0, 1fr)', gap: 18 }}>
+            {/* Interactive Bar / Trend SVG Chart */}
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 800, color: 'var(--ink)' }}>
+                    {chartMode === 'DEPARTMENTS' ? 'Department Volume vs Resolution' : 'Daily Requisition Trend'}
+                  </h3>
+                  <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
+                    Hover any bar for exact metrics · Click a department bar to inspect cases
+                  </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
-                  <svg width="144" height="144" viewBox="0 0 144 144" role="img" aria-label="Workflow Stage Breakdown">
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    padding: 3,
+                    background: 'var(--surface-subtle)',
+                    borderRadius: 'var(--radius-md)',
+                    gap: 2
+                  }}
+                >
+                  {[
+                    { id: 'DEPARTMENTS', label: 'Departments' },
+                    { id: 'TIMELINE', label: 'Timeline' }
+                  ].map((mode) => {
+                    const active = chartMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setChartMode(mode.id);
+                          setHoveredBarIdx(null);
+                        }}
+                        style={{
+                          border: 'none',
+                          padding: '5px 11px',
+                          borderRadius: 7,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          background: active ? 'var(--surface)' : 'transparent',
+                          color: active ? 'var(--ink)' : 'var(--muted)',
+                          boxShadow: active ? 'var(--shadow-sm)' : 'none'
+                        }}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {barChartData.length === 0 || analyticsTickets.length === 0 ? (
+                <div className="empty" style={{ padding: '48px 16px' }}>
+                  <BarChart3 size={28} style={{ margin: '0 auto 8px', opacity: 0.4 }} aria-hidden="true" />
+                  <div>No requisition volume recorded in this range yet.</div>
+                </div>
+              ) : (
+                <div>
+                  {/* Live Hover Callout Strip */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '8px 12px',
+                      borderRadius: 'var(--radius-md)',
+                      background: 'var(--surface-subtle)',
+                      marginBottom: 12,
+                      fontSize: 12
+                    }}
+                  >
+                    <span style={{ fontWeight: 700, color: 'var(--ink)' }}>
+                      {hoveredBarIdx !== null && barChartData[hoveredBarIdx]
+                        ? barChartData[hoveredBarIdx].fullLabel
+                        : chartMode === 'DEPARTMENTS'
+                        ? 'All Departments Overview'
+                        : 'Chronological Submission Summary'}
+                    </span>
+                    <span className="tabular-nums" style={{ color: 'var(--muted)', fontWeight: 700 }}>
+                      {hoveredBarIdx !== null && barChartData[hoveredBarIdx]
+                        ? `${barChartData[hoveredBarIdx].total} Total · ${barChartData[hoveredBarIdx].resolved} Resolved`
+                        : `${analyticsTickets.length} Total · ${kpis.resolved} Resolved`}
+                    </span>
+                  </div>
+
+                  {/* Crisp SVG Column Chart */}
+                  <svg
+                    viewBox="0 0 640 220"
+                    style={{ width: '100%', height: 220, display: 'block', overflow: 'visible' }}
+                    role="img"
+                    aria-label="Interactive Requisition Volume Chart"
+                  >
+                    {[0, 0.25, 0.5, 0.75, 1].map((step) => {
+                      const y = 175 - step * 145;
+                      const val = Math.round(step * maxChartVal);
+                      return (
+                        <g key={step}>
+                          <line x1="36" y1={y} x2="624" y2={y} stroke="var(--line)" strokeDasharray={step === 0 ? undefined : '3 3'} />
+                          <text x="28" y={y + 4} textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="JetBrains Mono, monospace">
+                            {val}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {barChartData.map((bar, idx) => {
+                      const slotW = 580 / Math.max(1, barChartData.length);
+                      const barW = Math.min(34, Math.max(12, slotW * 0.44));
+                      const cx = 42 + idx * slotW + slotW / 2;
+                      const totalH = (bar.total / maxChartVal) * 145;
+                      const resolvedH = (bar.resolved / maxChartVal) * 145;
+                      const isHovered = hoveredBarIdx === idx;
+                      return (
+                        <g
+                          key={bar.key}
+                          style={{ cursor: chartMode === 'DEPARTMENTS' ? 'pointer' : 'default' }}
+                          onMouseEnter={() => setHoveredBarIdx(idx)}
+                          onMouseLeave={() => setHoveredBarIdx(null)}
+                          onClick={() => {
+                            if (chartMode === 'DEPARTMENTS') {
+                              drillToTickets(bar.key, 'ALL');
+                            }
+                          }}
+                        >
+                          <rect
+                            x={cx - slotW / 2 + 2}
+                            y={24}
+                            width={slotW - 4}
+                            height={155}
+                            rx="6"
+                            fill={isHovered ? 'var(--primary-soft)' : 'transparent'}
+                          />
+                          {/* Total Bar */}
+                          <rect
+                            x={cx - barW / 2}
+                            y={175 - totalH}
+                            width={barW}
+                            height={Math.max(bar.total > 0 ? 3 : 0, totalH)}
+                            rx="5"
+                            fill="var(--primary)"
+                            opacity={isHovered ? 1 : 0.85}
+                          />
+                          {/* Resolved Overlay Bar */}
+                          {bar.resolved > 0 && (
+                            <rect
+                              x={cx - barW / 2}
+                              y={175 - resolvedH}
+                              width={barW}
+                              height={Math.max(3, resolvedH)}
+                              rx="5"
+                              fill="#16a34a"
+                            />
+                          )}
+                          <text
+                            x={cx}
+                            y="196"
+                            textAnchor="middle"
+                            fontSize="10.5"
+                            fontWeight={isHovered ? '800' : '600'}
+                            fill={isHovered ? 'var(--ink)' : 'var(--muted)'}
+                          >
+                            {bar.label}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 16, fontSize: 11.5, color: 'var(--muted)', marginTop: 6 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ width: 10, height: 10, borderRadius: 3, background: 'var(--primary)' }} aria-hidden="true" />
+                      Total Requisitions
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ width: 10, height: 10, borderRadius: 3, background: '#16a34a' }} aria-hidden="true" />
+                      Resolved
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Interactive Stage Ring Breakdown */}
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 16 }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 800, color: 'var(--ink)' }}>
+                    Workflow Distribution
+                  </h3>
+                  {activeStageKey && (
+                    <button
+                      type="button"
+                      className="btn small secondary"
+                      onClick={() => drillToTickets(selectedDept, activeStageKey)}
+                    >
+                      Inspect Cases
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '6px 0 12px' }}>
+                  <svg width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="Workflow Distribution Ring">
                     <circle
-                      cx="72"
-                      cy="72"
-                      r={donutSegments.radius}
+                      cx="80"
+                      cy="80"
+                      r={stageRing.radius}
                       fill="none"
-                      stroke="#e2e8f0"
+                      stroke="var(--surface-subtle)"
                       strokeWidth="16"
                     />
-                    {donutSegments.sum > 0 &&
-                      donutSegments.arcs.map((seg) =>
+                    {stageRing.sum > 0 &&
+                      stageRing.arcs.map((seg) =>
                         seg.length > 0 ? (
                           <circle
-                            key={seg.label}
-                            cx="72"
-                            cy="72"
-                            r={donutSegments.radius}
+                            key={seg.key}
+                            cx="80"
+                            cy="80"
+                            r={stageRing.radius}
                             fill="none"
                             stroke={seg.color}
-                            strokeWidth="16"
-                            strokeDasharray={`${seg.length} ${donutSegments.circumference}`}
+                            strokeWidth={activeStageKey === seg.key ? '20' : '16'}
+                            strokeDasharray={`${seg.length} ${stageRing.circumference}`}
                             strokeDashoffset={-seg.offset}
-                            transform="rotate(-90 72 72)"
+                            transform="rotate(-90 80 80)"
+                            style={{ cursor: 'pointer', transition: 'stroke-width 150ms ease' }}
+                            onMouseEnter={() => setActiveStageKey(seg.key)}
+                            onClick={() => setActiveStageKey(activeStageKey === seg.key ? null : seg.key)}
                           />
                         ) : null
                       )}
-                    <text x="72" y="68" textAnchor="middle" fontSize="22" fontWeight="800" fill="#0f172a">
-                      {stats.total}
+                    <text x="80" y="75" textAnchor="middle" fontSize="24" fontWeight="800" fill="var(--ink)">
+                      {stageRing.focused ? stageRing.focused.value : stageRing.sum}
                     </text>
-                    <text x="72" y="86" textAnchor="middle" fontSize="11" fontWeight="600" fill="#475569">
-                      Total
+                    <text x="80" y="95" textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--muted)">
+                      {stageRing.focused ? `${stageRing.focused.pct}%` : 'Total Cases'}
                     </text>
                   </svg>
+                </div>
 
-                  <div style={{ flex: 1, minWidth: 160, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {donutSegments.arcs.map((seg) => (
-                      <div key={seg.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600, color: 'var(--ink)' }}>
-                          <span style={{ width: 10, height: 10, borderRadius: 3, background: seg.color }} aria-hidden="true" />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {stageRing.arcs.map((seg) => {
+                    const active = activeStageKey === seg.key;
+                    return (
+                      <button
+                        key={seg.key}
+                        type="button"
+                        onMouseEnter={() => setActiveStageKey(seg.key)}
+                        onClick={() => drillToTickets(selectedDept, seg.key)}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          width: '100%',
+                          padding: '7px 10px',
+                          borderRadius: 'var(--radius-md)',
+                          border: `1px solid ${active ? seg.color : 'transparent'}`,
+                          background: active ? 'var(--surface-subtle)' : 'transparent',
+                          color: 'var(--ink)',
+                          fontSize: 12.5
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+                          <span style={{ width: 9, height: 9, borderRadius: 3, background: seg.color }} aria-hidden="true" />
                           {seg.label}
                         </span>
-                        <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--muted)' }}>
-                          {seg.value}
+                        <span className="tabular-nums" style={{ fontWeight: 700, color: 'var(--muted)' }}>
+                          {seg.value} ({seg.pct}%)
                         </span>
-                      </div>
-                    ))}
-                  </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Performance Matrix Table + Recent Activity */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.55fr) minmax(0, 1fr)', gap: 18 }}>
+            <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+              <div
+                style={{
+                  padding: '14px 20px',
+                  borderBottom: '1px solid var(--line)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  flexWrap: 'wrap'
+                }}
+              >
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
+                  {matrixMode === 'DEPARTMENTS' ? 'Department Performance Matrix' : 'Facility Category Breakdown'}
+                </h3>
+
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    padding: 3,
+                    background: 'var(--surface-subtle)',
+                    borderRadius: 'var(--radius-md)',
+                    gap: 2
+                  }}
+                >
+                  {[
+                    { id: 'DEPARTMENTS', label: 'By Department' },
+                    { id: 'CATEGORIES', label: 'By Category' }
+                  ].map((m) => {
+                    const active = matrixMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setMatrixMode(m.id)}
+                        style={{
+                          border: 'none',
+                          padding: '5px 10px',
+                          borderRadius: 7,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          background: active ? 'var(--surface)' : 'transparent',
+                          color: active ? 'var(--ink)' : 'var(--muted)'
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div style={{ borderTop: '1px solid var(--line)', paddingTop: 16 }}>
-                <h4 style={{ margin: '0 0 10px', fontSize: 13.5, fontWeight: 800 }}>Urgency Classification</h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {urgencyStats.map((u) => (
-                    <div key={u.key}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
-                        <span style={{ fontWeight: 700, color: u.color }}>{u.key}</span>
-                        <span className="tabular-nums" style={{ fontWeight: 700, color: 'var(--muted)' }}>
-                          {u.count} ({u.pct}%)
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{matrixMode === 'DEPARTMENTS' ? 'DEPARTMENT' : 'CATEGORY'}</th>
+                      <th style={{ textAlign: 'right' }}>TOTAL</th>
+                      <th style={{ textAlign: 'right' }}>HOD</th>
+                      <th style={{ textAlign: 'right' }}>FACILITY</th>
+                      <th style={{ textAlign: 'right' }}>RESOLVED</th>
+                      <th style={{ textAlign: 'right' }}>RATE</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(matrixMode === 'DEPARTMENTS' ? deptBreakdown : categoryBreakdown).map((row) => (
+                      <tr
+                        key={row.name}
+                        onClick={() => {
+                          if (matrixMode === 'DEPARTMENTS') {
+                            drillToTickets(row.name, 'ALL');
+                          }
+                        }}
+                        style={{ cursor: matrixMode === 'DEPARTMENTS' ? 'pointer' : 'default' }}
+                      >
+                        <td style={{ fontWeight: 700 }}>{row.name}</td>
+                        <td className="tabular-nums" style={{ textAlign: 'right', fontWeight: 700 }}>{row.total}</td>
+                        <td className="tabular-nums" style={{ textAlign: 'right', color: 'var(--muted)' }}>{row.hod}</td>
+                        <td className="tabular-nums" style={{ textAlign: 'right', color: 'var(--muted)' }}>{row.facility}</td>
+                        <td className="tabular-nums" style={{ textAlign: 'right', color: 'var(--success)', fontWeight: 700 }}>{row.resolved}</td>
+                        <td className="tabular-nums" style={{ textAlign: 'right', fontWeight: 700 }}>{row.rate}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="card">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                <Activity size={16} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Recent Workflow Activity</h3>
+              </div>
+
+              {recentActivity.length === 0 ? (
+                <div className="empty" style={{ padding: '32px 12px' }}>
+                  No recent workflow events recorded yet.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {recentActivity.map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => onOpenTicket(ev.ticket)}
+                      style={{
+                        textAlign: 'left',
+                        width: '100%',
+                        padding: '10px 12px',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--line)',
+                        background: 'var(--surface-subtle)',
+                        color: 'var(--ink)'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                        <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)' }}>
+                          {ev.ticket.id}
+                        </span>
+                        <span className="tabular-nums" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          {ev.at}
                         </span>
                       </div>
-                      <div style={{ height: 7, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
-                        <div style={{ width: `${u.pct}%`, height: '100%', background: u.color }} />
+                      <div style={{ fontWeight: 700, fontSize: 12.5, marginTop: 3 }}>
+                        {ev.action}
                       </div>
-                    </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                        {ev.by} · {ev.department}
+                      </div>
+                    </button>
                   ))}
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </>
       )}
 
-      {/* VIEW 2: USERS & AUTHORIZATION */}
+      {/* SECTION 2: USERS & ROLE AUTHORIZATION */}
       {activeTab === 'USERS' && (
         <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
           <div
@@ -451,129 +1018,214 @@ export default function AdminDashboard({
               gap: 12
             }}
           >
-            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
-              Institutional User Directory ({filteredUsers.length})
-            </h3>
-            <div style={{ position: 'relative', width: 250 }}>
-              <input
-                type="text"
-                className="input"
-                aria-label="Search institutional accounts"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={{ paddingLeft: 32, fontSize: 12, paddingTop: 7, paddingBottom: 7 }}
-              />
-              <Search
-                size={14}
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  left: 10,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--muted)',
-                  pointerEvents: 'none'
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {[
+                { id: 'ALL', label: `All (${users.length})` },
+                ...VALID_ROLE_KEYS.map((rk) => ({
+                  id: rk,
+                  label: `${ROLES[rk].label} (${users.filter((u) => u.role === rk).length})`
+                }))
+              ].map((tab) => {
+                const active = roleFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setRoleFilter(tab.id)}
+                    className="tabular-nums"
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: 'var(--radius-md)',
+                      border: `1px solid ${active ? 'var(--primary)' : 'var(--line)'}`,
+                      background: active ? 'var(--primary-soft)' : 'var(--surface)',
+                      color: active ? 'var(--primary)' : 'var(--muted)',
+                      fontWeight: 700,
+                      fontSize: 12
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', width: 220 }}>
+                <input
+                  type="text"
+                  className="input"
+                  aria-label="Search institutional accounts"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={{ paddingLeft: 32, fontSize: 12, paddingTop: 7, paddingBottom: 7 }}
+                />
+                <Search
+                  size={14}
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: 10,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--muted)',
+                    pointerEvents: 'none'
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="btn small secondary"
+                onClick={handleExportUsersCsv}
+                disabled={filteredUsers.length === 0}
+              >
+                <Download size={13} aria-hidden="true" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                className="btn small green"
+                onClick={() => {
+                  setUserFormError('');
+                  setNewDept(activeDepartments[0]);
+                  setShowCreateUser(true);
                 }}
-              />
+              >
+                <UserPlus size={14} aria-hidden="true" />
+                Create Role Account
+              </button>
             </div>
           </div>
 
           {filteredUsers.length === 0 ? (
-            <div className="empty">No registered user accounts found.</div>
+            <div className="empty">No registered user accounts match the current filter.</div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <table className="data-table">
                 <thead>
-                  <tr style={{ background: '#f8fafc', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>EMPLOYEE ID</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>NAME &amp; CONTACT</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>DEPARTMENT</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>ASSIGNED ROLE</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>ACCESS</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)', textAlign: 'right' }}>ACTIONS</th>
+                  <tr>
+                    <th>EMPLOYEE ID</th>
+                    <th>NAME &amp; CONTACT</th>
+                    <th>DEPARTMENT</th>
+                    <th>ASSIGNED ROLE</th>
+                    <th>ACCESS</th>
+                    <th style={{ textAlign: 'right' }}>ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredUsers.map((u) => (
-                    <tr key={u.employeeId} style={{ borderBottom: '1px solid var(--line)' }}>
-                      <td style={{ padding: '12px 16px' }}>
-                        <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
-                          {u.employeeId}
-                        </span>
-                      </td>
-                      <td style={{ padding: '12px 16px' }}>
-                        <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{u.name}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                          {u.mobile || u.email}
-                        </div>
-                      </td>
-                      <td style={{ padding: '12px 16px', fontSize: 12 }}>{u.department}</td>
-                      <td style={{ padding: '12px 16px' }}>
-                        <select
-                          aria-label={`Role for ${u.name}`}
-                          className="input"
-                          value={u.role}
-                          onChange={(e) => onUpdateUser(u.employeeId, { role: e.target.value })}
-                          style={{ padding: '5px 8px', fontSize: 12, width: 170 }}
-                        >
-                          {VALID_ROLE_KEYS.map((rk) => (
-                            <option key={rk} value={rk}>
-                              {ROLES[rk].label}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td style={{ padding: '12px 16px' }}>
-                        <button
-                          type="button"
-                          onClick={() => onUpdateUser(u.employeeId, { authorized: !u.authorized })}
-                          style={{
-                            border: 'none',
-                            borderRadius: 999,
-                            padding: '4px 10px',
-                            fontSize: 11,
-                            fontWeight: 700,
-                            background: u.authorized ? 'rgba(21, 128, 61, 0.12)' : 'rgba(220, 38, 38, 0.12)',
-                            color: u.authorized ? '#15803d' : '#dc2626'
-                          }}
-                        >
-                          {u.authorized ? 'Authorized' : 'Suspended'}
-                        </button>
-                      </td>
-                      <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                  {filteredUsers.map((u) => {
+                    const roleMeta = ROLES[u.role] || ROLES.STAFF;
+                    return (
+                      <tr key={u.employeeId}>
+                        <td>
+                          <span className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
+                            {u.employeeId}
+                          </span>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div
+                              style={{
+                                width: 32,
+                                height: 32,
+                                borderRadius: 9,
+                                background: roleMeta.badgeColor,
+                                color: '#ffffff',
+                                display: 'grid',
+                                placeItems: 'center',
+                                fontSize: 11,
+                                fontWeight: 800,
+                                overflow: 'hidden',
+                                flexShrink: 0
+                              }}
+                            >
+                              {u.avatarUrl ? (
+                                <img
+                                  src={u.avatarUrl}
+                                  alt={u.name}
+                                  referrerPolicy="no-referrer"
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                />
+                              ) : (
+                                (u.name || 'U').slice(0, 2).toUpperCase()
+                              )}
+                            </div>
+                            <div>
+                              <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{u.name}</div>
+                              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                                {u.mobile || u.email}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td style={{ fontSize: 12 }}>{u.department}</td>
+                        <td>
+                          <select
+                            aria-label={`Role for ${u.name}`}
+                            className="input"
+                            value={u.role}
+                            onChange={(e) => onUpdateUser(u.employeeId, { role: e.target.value })}
+                            style={{ padding: '5px 8px', fontSize: 12, width: 170 }}
+                          >
+                            {VALID_ROLE_KEYS.map((rk) => (
+                              <option key={rk} value={rk}>
+                                {ROLES[rk].label}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
                           <button
                             type="button"
-                            className="btn small secondary"
-                            onClick={() => {
-                              setResetTargetUser(u);
-                              setResetPasswordVal('');
-                              setResetError('');
+                            onClick={() => onUpdateUser(u.employeeId, { authorized: !u.authorized })}
+                            style={{
+                              border: 'none',
+                              borderRadius: 999,
+                              padding: '4px 10px',
+                              fontSize: 11,
+                              fontWeight: 700,
+                              background: u.authorized ? 'rgba(21, 128, 61, 0.14)' : 'rgba(220, 38, 38, 0.14)',
+                              color: u.authorized ? 'var(--success)' : 'var(--danger)'
                             }}
-                            aria-label={`Reset password for ${u.employeeId}`}
                           >
-                            <KeyRound size={13} aria-hidden="true" />
-                            Reset Key
+                            {u.authorized ? 'Authorized' : 'Suspended'}
                           </button>
-                          <button
-                            type="button"
-                            className="btn small secondary"
-                            style={{ color: '#dc2626' }}
-                            onClick={() =>
-                              setConfirmState({
-                                type: 'USER',
-                                id: u.employeeId,
-                                label: `${u.name} (${u.employeeId})`
-                              })
-                            }
-                            aria-label={`Delete user ${u.employeeId}`}
-                          >
-                            <Trash2 size={13} aria-hidden="true" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              onClick={() => {
+                                setResetTargetUser(u);
+                                setResetPasswordVal('');
+                                setResetError('');
+                              }}
+                              aria-label={`Reset password for ${u.employeeId}`}
+                            >
+                              <KeyRound size={13} aria-hidden="true" />
+                              Reset Key
+                            </button>
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              style={{ color: 'var(--danger)' }}
+                              onClick={() =>
+                                setConfirmState({
+                                  type: 'USER',
+                                  id: u.employeeId,
+                                  label: `${u.name} (${u.employeeId})`
+                                })
+                              }
+                              aria-label={`Delete user ${u.employeeId}`}
+                            >
+                              <Trash2 size={13} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -581,7 +1233,7 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* VIEW 3: ALL REQUISITIONS REGISTER */}
+      {/* SECTION 3: ALL REQUISITIONS REGISTER */}
       {activeTab === 'TICKETS' && (
         <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
           <div
@@ -595,82 +1247,145 @@ export default function AdminDashboard({
               gap: 12
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
-                All Requisitions Register ({filteredTickets.length})
-              </h3>
-              {selectedDept !== 'ALL' && (
-                <button type="button" className="btn small secondary" onClick={() => setSelectedDept('ALL')}>
-                  {selectedDept} ×
-                </button>
-              )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {[
+                { id: 'ALL', label: `All (${tickets.length})` },
+                ...STAGE_DEFINITIONS.map((st) => ({
+                  id: st.key,
+                  label: `${st.label} (${tickets.filter(st.match).length})`
+                }))
+              ].map((tab) => {
+                const active = ticketStatusFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTicketStatusFilter(tab.id)}
+                    className="tabular-nums"
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: 'var(--radius-md)',
+                      border: `1px solid ${active ? 'var(--primary)' : 'var(--line)'}`,
+                      background: active ? 'var(--primary-soft)' : 'var(--surface)',
+                      color: active ? 'var(--primary)' : 'var(--muted)',
+                      fontWeight: 700,
+                      fontSize: 11.5
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
 
-            <div style={{ position: 'relative', width: 250 }}>
-              <input
-                type="text"
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <select
+                aria-label="Filter requisitions by department"
                 className="input"
-                aria-label="Search requisitions register"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={{ paddingLeft: 32, fontSize: 12, paddingTop: 7, paddingBottom: 7 }}
-              />
-              <Search
-                size={14}
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  left: 10,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--muted)',
-                  pointerEvents: 'none'
-                }}
-              />
+                value={selectedDept}
+                onChange={(e) => setSelectedDept(e.target.value)}
+                style={{ width: 190, padding: '6px 9px', fontSize: 12 }}
+              >
+                <option value="ALL">All Departments</option>
+                {activeDepartments.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter requisitions by priority"
+                className="input"
+                value={ticketPriorityFilter}
+                onChange={(e) => setTicketPriorityFilter(e.target.value)}
+                style={{ width: 130, padding: '6px 9px', fontSize: 12 }}
+              >
+                <option value="ALL">All Priorities</option>
+                <option value="Urgency">Urgency</option>
+                <option value="Priority">Priority</option>
+                <option value="Normal">Normal</option>
+              </select>
+
+              <div style={{ position: 'relative', width: 200 }}>
+                <input
+                  type="text"
+                  className="input"
+                  aria-label="Search requisitions register"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={{ paddingLeft: 32, fontSize: 12, paddingTop: 6, paddingBottom: 6 }}
+                />
+                <Search
+                  size={14}
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: 10,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--muted)',
+                    pointerEvents: 'none'
+                  }}
+                />
+              </div>
+
+              <button
+                type="button"
+                className="btn small secondary"
+                onClick={handleExportTicketsCsv}
+                disabled={filteredTickets.length === 0}
+              >
+                <Download size={13} aria-hidden="true" />
+                Export CSV
+              </button>
             </div>
           </div>
 
           {filteredTickets.length === 0 ? (
-            <div className="empty">No requisitions recorded in the system yet.</div>
+            <div className="empty">No requisitions match the selected filters.</div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <table className="data-table">
                 <thead>
-                  <tr style={{ background: '#f8fafc', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>TICKET</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>DEPARTMENT</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>PARTICULARS</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>STATUS</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>DATE</th>
-                    <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)', textAlign: 'right' }}>ACTIONS</th>
+                  <tr>
+                    <th>TICKET</th>
+                    <th>DEPARTMENT</th>
+                    <th>PARTICULARS</th>
+                    <th>PRIORITY</th>
+                    <th>STATUS</th>
+                    <th>DATE</th>
+                    <th style={{ textAlign: 'right' }}>ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredTickets.map((t) => (
-                    <tr key={t.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                      <td style={{ padding: '12px 16px' }}>
+                    <tr key={t.id}>
+                      <td>
                         <div className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
                           {t.id}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.requesterName}</div>
                       </td>
-                      <td style={{ padding: '12px 16px', fontSize: 12 }}>{t.department}</td>
-                      <td style={{ padding: '12px 16px' }}>
+                      <td style={{ fontSize: 12 }}>{t.department}</td>
+                      <td>
                         <div style={{ fontWeight: 700 }}>{t.items?.[0]?.particulars}</div>
                         <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t.items?.[0]?.location}</div>
                       </td>
-                      <td style={{ padding: '12px 16px' }}>
+                      <td style={{ fontSize: 12, fontWeight: 700 }}>{t.priority}</td>
+                      <td>
                         <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
                           {t.status}
                         </span>
                       </td>
-                      <td style={{ padding: '12px 16px', color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
+                      <td style={{ color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
                         {t.date}
                       </td>
-                      <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                      <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: 6 }}>
                           <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
-                            Manage
+                            View
                           </button>
                           <button
                             type="button"
@@ -683,7 +1398,7 @@ export default function AdminDashboard({
                           <button
                             type="button"
                             className="btn small secondary"
-                            style={{ color: '#dc2626' }}
+                            style={{ color: 'var(--danger)' }}
                             onClick={() =>
                               setConfirmState({
                                 type: 'TICKET',
@@ -704,6 +1419,15 @@ export default function AdminDashboard({
             </div>
           )}
         </div>
+      )}
+
+      {/* SECTION 4: PROJECT & UI SETTINGS */}
+      {activeTab === 'SETTINGS' && (
+        <AdminSettingsView
+          settings={settings}
+          onSaveSettings={onSaveSettings}
+          onResetSettings={onResetSettings}
+        />
       )}
 
       {/* CREATE ROLE ACCOUNT MODAL */}
@@ -737,9 +1461,9 @@ export default function AdminDashboard({
                 role="alert"
                 style={{
                   padding: '10px 12px',
-                  borderRadius: 10,
-                  background: 'rgba(220, 38, 38, 0.08)',
-                  color: '#dc2626',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'rgba(220, 38, 38, 0.1)',
+                  color: 'var(--danger)',
                   fontSize: 12,
                   fontWeight: 600,
                   marginBottom: 14
@@ -801,7 +1525,7 @@ export default function AdminDashboard({
                   onChange={(e) => setNewDept(e.target.value)}
                   required
                 >
-                  {DEPARTMENTS.map((d) => (
+                  {activeDepartments.map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
@@ -884,9 +1608,9 @@ export default function AdminDashboard({
                 role="alert"
                 style={{
                   padding: '10px 12px',
-                  borderRadius: 10,
-                  background: 'rgba(220, 38, 38, 0.08)',
-                  color: '#dc2626',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'rgba(220, 38, 38, 0.1)',
+                  color: 'var(--danger)',
                   fontSize: 12,
                   fontWeight: 600,
                   marginBottom: 12

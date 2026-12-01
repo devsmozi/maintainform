@@ -52,18 +52,24 @@ export function createTicket(req, res) {
     ? String(department || '').trim()
     : req.user.department;
 
-  if (!DEPARTMENTS.includes(targetDepartment)) {
+  const store = readStore();
+  const activeDepartments = store.settings.departments;
+  const activeCategories = store.settings.categories;
+
+  if (!activeDepartments.includes(targetDepartment)) {
     return res.status(400).json({
       success: false,
       message: 'Please select a valid department.'
     });
   }
 
-  const cleanCategory = FACILITY_CATEGORIES.includes(category)
+  const cleanCategory = activeCategories.includes(category)
     ? category
-    : FACILITY_CATEGORIES[0];
+    : activeCategories[0] || FACILITY_CATEGORIES[0];
 
-  const cleanPriority = PRIORITIES.includes(priority) ? priority : 'Normal';
+  const cleanPriority = PRIORITIES.includes(priority)
+    ? priority
+    : store.settings.defaultPriority || 'Normal';
   const cleanMobile = String(requesterMobile || req.user.mobile || '').trim();
   const cleanSignature = String(requesterSignature || req.user.name || '').trim();
 
@@ -94,7 +100,6 @@ export function createTicket(req, res) {
     });
   }
 
-  const store = readStore();
   const { date, raisedAt } = formatStamp();
   const year = new Date().getFullYear();
 
@@ -108,8 +113,10 @@ export function createTicket(req, res) {
   const nextSeq = Math.max(100, ...existingSeqs) + 1;
 
   const deptPrefix = targetDepartment.split(' ')[0].replace(/[^A-Za-z]/g, '') || 'GEN';
+  const refPrefix = store.settings.referencePrefix || 'Atria';
+  const academicYear = store.settings.academicYear || '2026-27';
   const ticketId = `ATR-${year}-${nextSeq}`;
-  const refNo = `Atria/${deptPrefix}/2026-27/${nextSeq}`;
+  const refNo = `${refPrefix}/${deptPrefix}/${academicYear}/${nextSeq}`;
   const initialStatus = isExecutive ? 'Direct Request to Facility' : 'Submitted to HOD';
 
   const newTicket = {
@@ -436,12 +443,19 @@ export function facilityStatusUpdate(req, res) {
 export function deleteTicket(req, res) {
   const { id } = req.params;
   const store = readStore();
-  const nextTickets = store.tickets.filter((t) => t.id !== id);
-  if (nextTickets.length === store.tickets.length) {
+  const target = store.tickets.find((t) => t.id === id);
+  if (!target) {
     return res.status(404).json({ success: false, message: 'Requisition not found.' });
   }
 
-  store.tickets = nextTickets;
+  if (req.user.role !== 'ADMIN' && target.requesterId !== req.user.employeeId) {
+    return res.status(403).json({
+      success: false,
+      message: 'You can only delete your own maintenance requisitions.'
+    });
+  }
+
+  store.tickets = store.tickets.filter((t) => t.id !== id);
   writeStore(store);
   return res.json({ success: true });
 }

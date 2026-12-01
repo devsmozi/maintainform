@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { readStore, sanitizeUser, SYSTEM_ADMIN_SESSION } from '../store/db.js';
+import { readStore, sanitizeUser } from '../store/db.js';
 
 const TOKEN_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const COOKIE_NAME = 'atria_fc_session';
@@ -128,12 +128,13 @@ export function requireAuth(req, res, next) {
     });
   }
 
+  const store = readStore();
+
   if (decoded.isDirectAdmin && decoded.role === 'ADMIN') {
-    req.user = { ...SYSTEM_ADMIN_SESSION };
+    req.user = { ...store.adminProfile };
     return next();
   }
 
-  const store = readStore();
   const user = store.users.find(
     (u) => u.employeeId.toUpperCase() === String(decoded.employeeId || '').toUpperCase()
   );

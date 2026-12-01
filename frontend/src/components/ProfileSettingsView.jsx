@@ -1,16 +1,68 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { Camera, Trash2 } from 'lucide-react';
 import { ROLES } from '../data/initialData';
 
+function resizeImageToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      reject(new Error('Please select a PNG, JPEG, or WebP image.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Unable to read image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function ProfileSettingsView({ currentUser, onSaveProfile }) {
+  const fileInputRef = useRef(null);
   const [name, setName] = useState(currentUser.name || '');
   const [mobile, setMobile] = useState(currentUser.mobile || '');
   const [email, setEmail] = useState(currentUser.email || '');
+  const [avatarUrl, setAvatarUrl] = useState(currentUser.avatarUrl || '');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [message, setMessage] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const roleMeta = ROLES[currentUser.role] || ROLES.STAFF;
+  const initials = (name || currentUser.name || 'U')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((s) => s[0].toUpperCase())
+    .join('');
+
+  const handleImagePick = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setMessage(null);
+    try {
+      const dataUrl = await resizeImageToDataUrl(file);
+      setAvatarUrl(dataUrl);
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message || 'Unable to process image.' });
+    }
+    e.target.value = '';
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -37,11 +89,12 @@ export default function ProfileSettingsView({ currentUser, onSaveProfile }) {
         name: name.trim(),
         mobile: mobile.trim(),
         email: email.trim(),
+        avatarUrl,
         ...(newPassword ? { password: newPassword } : {})
       });
       setNewPassword('');
       setConfirmPassword('');
-      setMessage({ type: 'success', text: 'Profile and account settings updated.' });
+      setMessage({ type: 'success', text: 'Profile, photo, and account settings updated.' });
     } catch (err) {
       setMessage({ type: 'error', text: err.message || 'Failed to update profile.' });
     } finally {
@@ -50,32 +103,88 @@ export default function ProfileSettingsView({ currentUser, onSaveProfile }) {
   };
 
   return (
-    <div style={{ maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div style={{ maxWidth: 780, display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 22, paddingBottom: 18, borderBottom: '1px solid var(--line)' }}>
-          <div
-            style={{
-              width: 52,
-              height: 52,
-              borderRadius: 14,
-              background: roleMeta.badgeColor,
-              color: '#ffffff',
-              display: 'grid',
-              placeItems: 'center',
-              fontSize: 18,
-              fontWeight: 800
-            }}
-            aria-hidden="true"
-          >
-            {(currentUser.name || 'U').slice(0, 2).toUpperCase()}
-          </div>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800, color: 'var(--ink)' }}>
-              {currentUser.name}
-            </h2>
-            <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 3 }}>
-              {roleMeta.label} · {currentUser.department} · <span className="mono">{currentUser.employeeId}</span>
+        {/* Profile Header + Photo Picker */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 16,
+            marginBottom: 22,
+            paddingBottom: 18,
+            borderBottom: '1px solid var(--line)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <div
+              style={{
+                width: 68,
+                height: 68,
+                borderRadius: 16,
+                background: roleMeta.badgeColor,
+                color: '#ffffff',
+                display: 'grid',
+                placeItems: 'center',
+                fontSize: 20,
+                fontWeight: 800,
+                overflow: 'hidden',
+                flexShrink: 0,
+                border: '1px solid var(--line)'
+              }}
+            >
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={`${name || currentUser.name} profile`}
+                  referrerPolicy="no-referrer"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+              ) : (
+                <span aria-hidden="true">{initials}</span>
+              )}
             </div>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800, color: 'var(--ink)' }}>
+                {currentUser.name}
+              </h2>
+              <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 3 }}>
+                {roleMeta.label} · {currentUser.department} · <span className="mono">{currentUser.employeeId}</span>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={handleImagePick}
+              style={{ display: 'none' }}
+              aria-label="Upload profile photo"
+            />
+            <button
+              type="button"
+              className="btn small secondary"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Camera size={14} aria-hidden="true" />
+              {avatarUrl ? 'Change Photo' : 'Upload Photo'}
+            </button>
+            {avatarUrl && (
+              <button
+                type="button"
+                className="btn small secondary"
+                style={{ color: '#dc2626' }}
+                onClick={() => setAvatarUrl('')}
+                aria-label="Remove profile photo"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                Remove
+              </button>
+            )}
           </div>
         </div>
 
@@ -85,13 +194,13 @@ export default function ProfileSettingsView({ currentUser, onSaveProfile }) {
             aria-live="polite"
             style={{
               padding: '10px 14px',
-              borderRadius: 10,
+              borderRadius: 'var(--radius-md)',
               marginBottom: 16,
               fontSize: 13,
               fontWeight: 600,
-              background: message.type === 'error' ? 'rgba(220, 38, 38, 0.08)' : 'rgba(21, 128, 61, 0.08)',
+              background: message.type === 'error' ? 'rgba(220, 38, 38, 0.1)' : 'rgba(21, 128, 61, 0.1)',
               border: `1px solid ${message.type === 'error' ? 'rgba(220, 38, 38, 0.25)' : 'rgba(21, 128, 61, 0.25)'}`,
-              color: message.type === 'error' ? '#dc2626' : '#15803d'
+              color: message.type === 'error' ? 'var(--danger)' : 'var(--success)'
             }}
           >
             {message.text}
@@ -108,7 +217,7 @@ export default function ProfileSettingsView({ currentUser, onSaveProfile }) {
                 className="input mono"
                 value={currentUser.employeeId}
                 readOnly
-                style={{ background: '#f8fafc', color: 'var(--muted)' }}
+                style={{ background: 'var(--surface-subtle)', color: 'var(--muted)' }}
               />
             </div>
             <div>
@@ -119,7 +228,7 @@ export default function ProfileSettingsView({ currentUser, onSaveProfile }) {
                 className="input"
                 value={roleMeta.label}
                 readOnly
-                style={{ background: '#f8fafc', color: 'var(--muted)' }}
+                style={{ background: 'var(--surface-subtle)', color: 'var(--muted)' }}
               />
             </div>
             <div>
@@ -141,7 +250,7 @@ export default function ProfileSettingsView({ currentUser, onSaveProfile }) {
                 className="input"
                 value={currentUser.department}
                 readOnly
-                style={{ background: '#f8fafc', color: 'var(--muted)' }}
+                style={{ background: 'var(--surface-subtle)', color: 'var(--muted)' }}
               />
             </div>
             <div>

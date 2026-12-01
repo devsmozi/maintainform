@@ -5,9 +5,9 @@ import {
   ClipboardList,
   LogOut,
   PlusCircle,
-  Settings,
   ShieldCheck,
-  User,
+  SlidersHorizontal,
+  UserCog,
   Wrench,
   Zap
 } from 'lucide-react';
@@ -15,9 +15,9 @@ import { ROLES } from '../data/initialData';
 
 export default function Sidebar({
   currentUser,
+  settings,
   activeSection,
   onSelectSection,
-  onOpenNewRequest,
   onLogout,
   pendingCount,
   mobileOpen,
@@ -25,37 +25,34 @@ export default function Sidebar({
 }) {
   const roleMeta = ROLES[currentUser.role] || ROLES.STAFF;
 
+  // Navigation items stay strictly in Sidebar; Profile lives solely at the bottom of the Sidebar.
   const getNavItems = () => {
     switch (currentUser.role) {
       case 'ADMIN':
         return [
-          { id: 'ANALYTICS', label: 'Department Analytics', Icon: BarChart3 },
-          { id: 'USERS', label: 'Users & Authorization', Icon: ShieldCheck },
-          { id: 'TICKETS', label: 'All Requisitions', Icon: ClipboardList },
-          { id: 'PROFILE', label: 'Profile & Settings', Icon: Settings }
+          { id: 'ANALYTICS', label: 'Analytics', Icon: BarChart3 },
+          { id: 'USERS', label: 'Users & Roles', Icon: ShieldCheck },
+          { id: 'TICKETS', label: 'Requisitions', Icon: ClipboardList },
+          { id: 'SETTINGS', label: 'Project & UI Settings', Icon: SlidersHorizontal }
         ];
       case 'PRINCIPAL':
         return [
           { id: 'OVERVIEW', label: 'Campus Analytics', Icon: BarChart3, badge: pendingCount },
-          { id: 'NEW_ORDER', label: 'Raise Direct Order', Icon: Zap, action: onOpenNewRequest },
-          { id: 'PROFILE', label: 'Profile & Settings', Icon: Settings }
+          { id: 'NEW_REQUEST', label: 'Direct Work Order', Icon: Zap }
         ];
       case 'HOD':
         return [
-          { id: 'OVERVIEW', label: 'Department Queue', Icon: Building2, badge: pendingCount },
-          { id: 'PROFILE', label: 'Profile & Settings', Icon: Settings }
+          { id: 'OVERVIEW', label: 'Department Queue', Icon: Building2, badge: pendingCount }
         ];
       case 'FACILITY_SUPERVISOR':
         return [
-          { id: 'OVERVIEW', label: 'Facility Work Queue', Icon: Wrench, badge: pendingCount },
-          { id: 'PROFILE', label: 'Profile & Settings', Icon: Settings }
+          { id: 'OVERVIEW', label: 'Facility Queue', Icon: Wrench, badge: pendingCount }
         ];
       case 'STAFF':
       default:
         return [
           { id: 'OVERVIEW', label: 'My Requisitions', Icon: ClipboardList },
-          { id: 'NEW_REQUEST', label: 'Raise Requisition', Icon: PlusCircle, action: onOpenNewRequest },
-          { id: 'PROFILE', label: 'Profile & Settings', Icon: Settings }
+          { id: 'NEW_REQUEST', label: 'Raise Requisition', Icon: PlusCircle }
         ];
     }
   };
@@ -74,19 +71,21 @@ export default function Sidebar({
         <div className="overlay-mobile" onClick={onCloseMobile} aria-hidden="true" />
       )}
 
-      <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
+      <aside className={`sidebar no-print ${mobileOpen ? 'open' : ''}`}>
         {/* Brand */}
         <div className="brand">
           <div className="logo" aria-hidden="true">
             <Building2 size={20} />
           </div>
-          <div>
-            <h1>Atria FacilityCare</h1>
-            <span>AIT Bengaluru</span>
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {settings?.portalName || 'Atria FacilityCare'}
+            </h1>
+            <span>{settings?.campusTagline || 'AIT Bengaluru'}</span>
           </div>
         </div>
 
-        {/* Navigation Links */}
+        {/* Single Source of Navigation */}
         <nav className="nav" aria-label="Primary Sidebar Navigation">
           {navItems.map((item) => {
             const isActive = activeSection === item.id;
@@ -98,18 +97,16 @@ export default function Sidebar({
                 className={isActive ? 'active' : ''}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => {
-                  if (item.action) {
-                    item.action();
-                  } else {
-                    onSelectSection(item.id);
-                  }
+                  onSelectSection(item.id);
                   if (onCloseMobile) onCloseMobile();
                 }}
               >
                 <span className="icon" aria-hidden="true">
                   <IconComp size={16} />
                 </span>
-                <span style={{ flex: 1, fontSize: 13 }}>{item.label}</span>
+                <span style={{ flex: 1, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {item.label}
+                </span>
                 {item.badge > 0 && (
                   <span
                     className="tabular-nums"
@@ -118,7 +115,7 @@ export default function Sidebar({
                       fontWeight: 700,
                       padding: '2px 7px',
                       borderRadius: 6,
-                      background: 'rgba(220, 38, 38, 0.12)',
+                      background: 'rgba(220, 38, 38, 0.14)',
                       color: '#dc2626'
                     }}
                   >
@@ -130,21 +127,39 @@ export default function Sidebar({
           })}
         </nav>
 
-        {/* Bottom Profile & Settings Card */}
+        {/* Enhanced Bottom-Only Profile Section */}
         <div className="sidebar-profile">
           <div className="profile-card-top">
             <div
               className="profile-avatar-circle"
               style={{ background: roleMeta.badgeColor }}
-              aria-hidden="true"
             >
-              {initials}
+              {currentUser.avatarUrl ? (
+                <img
+                  src={currentUser.avatarUrl}
+                  alt={`${currentUser.name} profile`}
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span aria-hidden="true">{initials}</span>
+              )}
             </div>
             <div className="profile-meta-text">
               <p className="profile-name-title">{currentUser.name}</p>
-              <div className="profile-role-badge">{roleMeta.label}</div>
-              <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }} className="mono">
-                {currentUser.employeeId}
+              <div className="profile-role-badge">
+                {roleMeta.label} · <span className="mono">{currentUser.employeeId}</span>
+              </div>
+              <div
+                style={{
+                  fontSize: 11,
+                  color: 'var(--muted)',
+                  marginTop: 1,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                {currentUser.department}
               </div>
             </div>
           </div>
@@ -152,13 +167,14 @@ export default function Sidebar({
           <div className="profile-btn-row">
             <button
               type="button"
-              className="profile-pill-btn"
+              className={`profile-pill-btn ${activeSection === 'PROFILE' ? 'active' : ''}`}
+              aria-current={activeSection === 'PROFILE' ? 'page' : undefined}
               onClick={() => {
                 onSelectSection('PROFILE');
                 if (onCloseMobile) onCloseMobile();
               }}
             >
-              <User size={13} aria-hidden="true" />
+              <UserCog size={13} aria-hidden="true" />
               Profile
             </button>
             <button

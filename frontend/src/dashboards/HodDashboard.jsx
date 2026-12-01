@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Building2,
   CheckCircle2,
   Clock,
   ClipboardList,
@@ -80,39 +79,6 @@ export default function HodDashboard({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* Header Banner */}
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 800, color: '#6d28d9', letterSpacing: '0.04em' }}>
-            DEPARTMENT HEAD REVIEW DESK
-          </div>
-          <h2 style={{ margin: '4px 0 4px', fontSize: 20, fontWeight: 800, color: 'var(--ink)' }}>
-            {currentUser.department}
-          </h2>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
-            Approve and route staff requisitions to Facility Supervisor or Principal, or decline with optional reason.
-          </p>
-        </div>
-
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 14px',
-            borderRadius: 12,
-            background: pendingReview.length > 0 ? 'rgba(180, 83, 9, 0.1)' : '#f8fafc',
-            border: `1px solid ${pendingReview.length > 0 ? 'rgba(180, 83, 9, 0.25)' : 'var(--line)'}`,
-            fontSize: 12.5,
-            fontWeight: 700,
-            color: pendingReview.length > 0 ? '#b45309' : 'var(--muted)'
-          }}
-          className="tabular-nums"
-        >
-          <Building2 size={15} aria-hidden="true" />
-          {pendingReview.length} Pending Review
-        </div>
-      </div>
 
       {/* 5 Interactive Stat Filter Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12 }}>
@@ -143,15 +109,15 @@ export default function HodDashboard({
         <div
           className="card"
           style={{
-            border: '1.5px solid rgba(109, 40, 217, 0.28)',
-            background: '#faf5ff'
+            border: '1.5px solid rgba(109, 40, 217, 0.3)',
+            background: 'var(--primary-soft)'
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 10 }}>
             <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: 'var(--ink)' }}>
               Awaiting Your Review ({pendingReview.length})
             </h3>
-            <span style={{ fontSize: 12, color: '#6d28d9', fontWeight: 700 }}>
+            <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 700 }}>
               Approve &amp; Route or Reject
             </span>
           </div>
@@ -161,7 +127,7 @@ export default function HodDashboard({
               <div
                 key={t.id}
                 style={{
-                  background: '#ffffff',
+                  background: 'var(--surface)',
                   border: '1px solid var(--line)',
                   borderRadius: 14,
                   padding: 14,
@@ -244,7 +210,7 @@ export default function HodDashboard({
                 onClick={() => setFilterMode(filterMode === 'REJECTED' ? 'ALL' : 'REJECTED')}
                 style={{
                   border: '1px solid rgba(220, 38, 38, 0.25)',
-                  background: filterMode === 'REJECTED' ? 'rgba(220, 38, 38, 0.12)' : '#ffffff',
+                  background: filterMode === 'REJECTED' ? 'rgba(220, 38, 38, 0.12)' : 'var(--surface)',
                   color: '#dc2626',
                   fontSize: 11,
                   fontWeight: 700,
@@ -292,7 +258,7 @@ export default function HodDashboard({
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
-                <tr style={{ background: '#f8fafc', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
+                <tr style={{ background: 'var(--table-head)', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>TICKET</th>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>REQUESTER</th>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>PARTICULARS &amp; LOCATION</th>

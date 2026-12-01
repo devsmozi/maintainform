@@ -110,39 +110,6 @@ export default function FacilitySupervisorDashboard({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* Facility Queue Banner */}
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 800, color: '#b45309', letterSpacing: '0.04em' }}>
-            CAMPUS ESTATE &amp; FACILITY EXECUTION
-          </div>
-          <h2 style={{ margin: '4px 0 4px', fontSize: 20, fontWeight: 800, color: 'var(--ink)' }}>
-            Facility Supervisor Work Queue
-          </h2>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
-            Accept sanctioned orders into Work in Progress and mark them Resolved once service is verified.
-          </p>
-        </div>
-
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 14px',
-            borderRadius: 12,
-            background: counts.queued > 0 ? 'rgba(180, 83, 9, 0.1)' : '#f8fafc',
-            border: `1px solid ${counts.queued > 0 ? 'rgba(180, 83, 9, 0.25)' : 'var(--line)'}`,
-            fontSize: 12.5,
-            fontWeight: 700,
-            color: counts.queued > 0 ? '#b45309' : 'var(--muted)'
-          }}
-          className="tabular-nums"
-        >
-          <Wrench size={15} aria-hidden="true" />
-          {counts.queued} Ready · {counts.wip} Active
-        </div>
-      </div>
 
       {/* 4 Interactive Stat Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
@@ -215,7 +182,7 @@ export default function FacilitySupervisorDashboard({
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
-                <tr style={{ background: '#f8fafc', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
+                <tr style={{ background: 'var(--table-head)', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>TICKET</th>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>DEPARTMENT</th>
                   <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>PARTICULARS &amp; LOCATION</th>
@@ -278,7 +245,7 @@ export default function FacilitySupervisorDashboard({
                             </button>
                           )}
                           <button type="button" className="btn small secondary" onClick={() => onOpenTicket(t)}>
-                            Details
+                            View
                           </button>
                           <button
                             type="button"

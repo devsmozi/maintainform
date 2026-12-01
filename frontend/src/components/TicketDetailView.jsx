@@ -1,28 +1,30 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Building2,
   Check,
   Clock,
+  FileDown,
   GraduationCap,
-  MapPin,
   Play,
   Printer,
   Wrench,
-  X,
   Zap
 } from 'lucide-react';
-import ModalShell from './ModalShell';
+import AtriaFormSlip from './AtriaFormSlip';
+import { printSlipElement } from '../utils/printSlip';
+import { downloadRequisitionPdf } from '../utils/pdfSlip';
 
-export default function TicketDetailModal({
+export default function TicketDetailView({
   ticket,
   currentUser,
-  onClose,
+  settings,
+  onBack,
   onHodDecision,
   onPrincipalDecision,
-  onFacilityStatus,
-  onOpenPrint
+  onFacilityStatus
 }) {
-  if (!ticket) return null;
+  const slipContainerRef = useRef(null);
 
   const [hodRoute, setHodRoute] = useState('FACILITY_SUPERVISOR');
   const [hodRemarks, setHodRemarks] = useState('');
@@ -33,10 +35,12 @@ export default function TicketDetailModal({
   const [principalRejectReason, setPrincipalRejectReason] = useState('');
   const [showPrincipalReject, setShowPrincipalReject] = useState(false);
 
-  const [technicianName, setTechnicianName] = useState(ticket.facilityAction?.assignedTechnician || '');
+  const [technicianName, setTechnicianName] = useState(ticket?.facilityAction?.assignedTechnician || '');
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  if (!ticket) return null;
 
   const isHodForThisTicket =
     currentUser.role === 'HOD' && currentUser.department === ticket.department;
@@ -57,6 +61,19 @@ export default function TicketDetailModal({
     }
   };
 
+  const handleSavePdf = () => {
+    downloadRequisitionPdf(ticket, settings);
+  };
+
+  const handlePrint = () => {
+    if (window.self !== window.top) {
+      downloadRequisitionPdf(ticket, settings);
+      return;
+    }
+    const sheetNode = slipContainerRef.current?.querySelector('.atria-slip-sheet');
+    printSlipElement(sheetNode, `Requisition-${ticket.id}`);
+  };
+
   const getStepStatus = () => {
     if (ticket.status.startsWith('Rejected')) return 'rejected';
     if (ticket.status === 'Resolved') return 4;
@@ -74,57 +91,69 @@ export default function TicketDetailModal({
   const stepLevel = getStepStatus();
 
   return (
-    <ModalShell onClose={onClose} labelledBy="ticket-detail-title" maxWidth={860}>
-      {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <span id="ticket-detail-title" className="mono" style={{ fontSize: 18, fontWeight: 800, color: 'var(--primary)' }}>
-              {ticket.id}
-            </span>
-            <span className={`status-pill ${ticket.status.toLowerCase().replace(/\s+/g, '-')}`}>
-              {ticket.status}
-            </span>
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                padding: '3px 9px',
-                borderRadius: 999,
-                background:
-                  ticket.priority === 'Urgency'
-                    ? 'rgba(220, 38, 38, 0.1)'
-                    : ticket.priority === 'Priority'
-                    ? 'rgba(180, 83, 9, 0.1)'
-                    : 'rgba(3, 105, 161, 0.1)',
-                color:
-                  ticket.priority === 'Urgency'
-                    ? '#dc2626'
-                    : ticket.priority === 'Priority'
-                    ? '#b45309'
-                    : '#0369a1'
-              }}
-            >
-              {ticket.priority} Requirement
-            </span>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }} className="tabular-nums">
-            Ref: <span className="mono">{ticket.refNo}</span> · {ticket.department} · Raised by {ticket.requesterName} on {ticket.date}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 1020, margin: '0 auto' }}>
+      {/* Top Action Bar */}
+      <div
+        className="card no-print"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          padding: '14px 20px'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <button type="button" className="btn small secondary" onClick={onBack}>
+            <ArrowLeft size={14} aria-hidden="true" />
+            Back
+          </button>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span className="mono" style={{ fontSize: 17, fontWeight: 800, color: 'var(--primary)' }}>
+                {ticket.id}
+              </span>
+              <span className={`status-pill ${ticket.status.toLowerCase().replace(/\s+/g, '-')}`}>
+                {ticket.status}
+              </span>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  background:
+                    ticket.priority === 'Urgency'
+                      ? 'rgba(220, 38, 38, 0.1)'
+                      : ticket.priority === 'Priority'
+                      ? 'rgba(180, 83, 9, 0.1)'
+                      : 'rgba(3, 105, 161, 0.1)',
+                  color:
+                    ticket.priority === 'Urgency'
+                      ? '#dc2626'
+                      : ticket.priority === 'Priority'
+                      ? '#b45309'
+                      : '#0369a1'
+                }}
+              >
+                {ticket.priority}
+              </span>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 3 }} className="tabular-nums">
+              Ref: <span className="mono">{ticket.refNo}</span> · {ticket.department} · {ticket.date}
+            </div>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button
-            type="button"
-            className="btn small secondary"
-            onClick={() => onOpenPrint(ticket)}
-            aria-label="Print official Atria slip"
-          >
-            <Printer size={14} aria-hidden="true" />
-            Print Slip
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn small secondary" onClick={handleSavePdf}>
+            <FileDown size={14} aria-hidden="true" />
+            Save PDF
           </button>
-          <button type="button" className="btn small secondary" onClick={onClose} aria-label="Close details">
-            <X size={14} aria-hidden="true" />
-            Close
+          <button type="button" className="btn small" onClick={handlePrint}>
+            <Printer size={14} aria-hidden="true" />
+            Print Form
           </button>
         </div>
       </div>
@@ -132,6 +161,7 @@ export default function TicketDetailModal({
       {actionError && (
         <div
           role="alert"
+          className="no-print"
           style={{
             padding: '10px 14px',
             borderRadius: 10,
@@ -139,46 +169,34 @@ export default function TicketDetailModal({
             border: '1px solid rgba(220, 38, 38, 0.25)',
             color: '#dc2626',
             fontSize: 12,
-            fontWeight: 600,
-            marginBottom: 16
+            fontWeight: 600
           }}
         >
           {actionError}
         </div>
       )}
 
-      {/* WORKFLOW PROGRESS TRACKER */}
-      <div
-        style={{
-          background: '#f8fafc',
-          border: '1px solid var(--line)',
-          borderRadius: 14,
-          padding: '14px 16px',
-          marginBottom: 20
-        }}
-      >
-        <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: 10 }}>
-          Institutional Workflow Pipeline
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+      {/* Workflow Stage Strip */}
+      <div className="card no-print" style={{ padding: '14px 18px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
           <div
             style={{
               padding: '8px 10px',
               borderRadius: 10,
-              background: '#ffffff',
+              background: 'var(--surface-subtle)',
               border: '1.5px solid var(--primary)'
             }}
           >
             <div style={{ fontSize: 10, fontWeight: 800, color: 'var(--muted)' }}>STEP 1</div>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>Staff Requisition</div>
-            <div style={{ fontSize: 11, color: '#15803d', marginTop: 2 }}>Submitted</div>
+            <div style={{ fontSize: 11, color: 'var(--success)', marginTop: 2 }}>Submitted</div>
           </div>
 
           <div
             style={{
               padding: '8px 10px',
               borderRadius: 10,
-              background: stepLevel >= 1.5 || stepLevel >= 2 ? '#ffffff' : 'transparent',
+              background: stepLevel >= 1.5 || stepLevel >= 2 ? 'var(--surface-subtle)' : 'transparent',
               border: `1.5px solid ${
                 stepLevel === 'rejected' && ticket.status.includes('HOD')
                   ? '#dc2626'
@@ -190,7 +208,7 @@ export default function TicketDetailModal({
           >
             <div style={{ fontSize: 10, fontWeight: 800, color: 'var(--muted)' }}>STEP 2</div>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>HOD Review</div>
-            <div style={{ fontSize: 11, color: stepLevel >= 2 ? '#15803d' : '#b45309', marginTop: 2 }}>
+            <div style={{ fontSize: 11, color: stepLevel >= 2 ? 'var(--success)' : 'var(--warning)', marginTop: 2 }}>
               {ticket.status === 'Submitted to HOD'
                 ? 'Pending Review'
                 : ticket.status.includes('Rejected by HOD')
@@ -203,13 +221,13 @@ export default function TicketDetailModal({
             style={{
               padding: '8px 10px',
               borderRadius: 10,
-              background: stepLevel >= 3 ? '#ffffff' : 'transparent',
+              background: stepLevel >= 3 ? 'var(--surface-subtle)' : 'transparent',
               border: `1.5px solid ${stepLevel >= 3 ? 'var(--primary)' : 'var(--line)'}`
             }}
           >
             <div style={{ fontSize: 10, fontWeight: 800, color: 'var(--muted)' }}>STEP 3</div>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>Facility Execution</div>
-            <div style={{ fontSize: 11, color: stepLevel >= 3 ? '#0369a1' : 'var(--muted)', marginTop: 2 }}>
+            <div style={{ fontSize: 11, color: stepLevel >= 3 ? 'var(--secondary)' : 'var(--muted)', marginTop: 2 }}>
               {ticket.status === 'Work in Progress'
                 ? 'In Progress'
                 : stepLevel >= 4
@@ -222,7 +240,7 @@ export default function TicketDetailModal({
             style={{
               padding: '8px 10px',
               borderRadius: 10,
-              background: stepLevel === 4 ? '#ffffff' : 'transparent',
+              background: stepLevel === 4 ? 'var(--surface-subtle)' : 'transparent',
               border: `1.5px solid ${stepLevel === 4 ? '#15803d' : 'var(--line)'}`
             }}
           >
@@ -235,71 +253,26 @@ export default function TicketDetailModal({
         </div>
       </div>
 
-      {/* REQUISITION PARTICULARS TABLE */}
-      <div style={{ marginBottom: 20 }}>
-        <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--ink)', marginBottom: 8 }}>
-          Particulars &amp; Reported Issues ({ticket.items?.length || 1} item{ticket.items?.length > 1 ? 's' : ''})
-        </div>
-        <div style={{ border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-            <thead>
-              <tr style={{ background: '#f8fafc', textAlign: 'left' }}>
-                <th style={{ padding: '8px 12px', width: 40 }}>#</th>
-                <th style={{ padding: '8px 12px' }}>Particulars</th>
-                <th style={{ padding: '8px 12px' }}>Nature of the Issue</th>
-                <th style={{ padding: '8px 12px' }}>Location</th>
-                <th style={{ padding: '8px 12px', width: 70 }}>Qty</th>
-                <th style={{ padding: '8px 12px' }}>Remarks</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ticket.items?.map((it, idx) => (
-                <tr key={idx} style={{ borderTop: '1px solid var(--line)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700 }} className="tabular-nums">{it.sn || idx + 1}</td>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: 'var(--ink)' }}>{it.particulars}</td>
-                  <td style={{ padding: '10px 12px' }}>{it.issue}</td>
-                  <td style={{ padding: '10px 12px', color: 'var(--muted)' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <MapPin size={12} aria-hidden="true" />
-                      {it.location}
-                    </span>
-                  </td>
-                  <td style={{ padding: '10px 12px' }} className="tabular-nums">{it.qty || '1'}</td>
-                  <td style={{ padding: '10px 12px', color: 'var(--muted)' }}>{it.remarks || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* 1. HOD ACTION PANEL */}
+      {/* Role Action Panels (Hidden on print) */}
       {ticket.status === 'Submitted to HOD' && canHodAct && (
         <div
+          className="card no-print"
           style={{
-            padding: 18,
-            borderRadius: 14,
             border: '1.5px solid rgba(109, 40, 217, 0.35)',
-            background: '#faf5ff',
-            marginBottom: 20
+            background: 'var(--primary-soft)'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-            <Building2 size={18} style={{ color: '#6d28d9' }} aria-hidden="true" />
-            <div>
-              <h4 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
-                Head of Department (HOD) Authorization
-              </h4>
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                Approve and route this requisition, or reject with optional reason.
-              </div>
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+            <Building2 size={18} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: 'var(--ink)' }}>
+              Head of Department Authorization
+            </h3>
           </div>
 
           {!showRejectForm ? (
             <div>
               <div style={{ marginBottom: 14 }}>
-                <span className="form-label">Select Action Destination</span>
+                <span className="form-label">Select Routing Destination</span>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
                   <label
                     style={{
@@ -308,8 +281,8 @@ export default function TicketDetailModal({
                       gap: 10,
                       padding: 12,
                       borderRadius: 10,
-                      border: `1.5px solid ${hodRoute === 'FACILITY_SUPERVISOR' ? '#6d28d9' : 'var(--line)'}`,
-                      background: '#ffffff',
+                      border: `1.5px solid ${hodRoute === 'FACILITY_SUPERVISOR' ? 'var(--primary)' : 'var(--line)'}`,
+                      background: 'var(--surface)',
                       cursor: 'pointer'
                     }}
                   >
@@ -326,7 +299,7 @@ export default function TicketDetailModal({
                         Send to Facility Supervisor
                       </strong>
                       <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                        Direct repair/service; routine laboratory &amp; classroom maintenance.
+                        Direct repair, servicing &amp; routine maintenance
                       </span>
                     </div>
                   </label>
@@ -338,8 +311,8 @@ export default function TicketDetailModal({
                       gap: 10,
                       padding: 12,
                       borderRadius: 10,
-                      border: `1.5px solid ${hodRoute === 'PRINCIPAL' ? '#6d28d9' : 'var(--line)'}`,
-                      background: '#ffffff',
+                      border: `1.5px solid ${hodRoute === 'PRINCIPAL' ? 'var(--primary)' : 'var(--line)'}`,
+                      background: 'var(--surface)',
                       cursor: 'pointer'
                     }}
                   >
@@ -356,7 +329,7 @@ export default function TicketDetailModal({
                         Forward to Principal
                       </strong>
                       <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                        Requires institutional sanction or high-level authorization.
+                        Requires Principal sanction before Facility work
                       </span>
                     </div>
                   </label>
@@ -379,15 +352,9 @@ export default function TicketDetailModal({
                   type="button"
                   onClick={() => setShowRejectForm(true)}
                   disabled={busy}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#dc2626',
-                    fontWeight: 700,
-                    fontSize: 12
-                  }}
+                  style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 700, fontSize: 12 }}
                 >
-                  Reject Requisition Instead
+                  Reject Requisition
                 </button>
                 <button
                   type="button"
@@ -404,7 +371,7 @@ export default function TicketDetailModal({
                   }
                 >
                   <Check size={14} aria-hidden="true" />
-                  {busy ? 'Submitting...' : 'Approve Requisition'}
+                  {busy ? 'Submitting...' : 'Approve & Route'}
                 </button>
               </div>
             </div>
@@ -412,7 +379,7 @@ export default function TicketDetailModal({
             <div>
               <div style={{ marginBottom: 14 }}>
                 <label htmlFor="hod-reject-reason" className="form-label" style={{ color: '#dc2626' }}>
-                  Reason for Rejection (Optional)
+                  Rejection Reason (Optional)
                 </label>
                 <textarea
                   id="hod-reject-reason"
@@ -423,12 +390,7 @@ export default function TicketDetailModal({
                 />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <button
-                  type="button"
-                  className="btn small secondary"
-                  onClick={() => setShowRejectForm(false)}
-                  disabled={busy}
-                >
+                <button type="button" className="btn small secondary" onClick={() => setShowRejectForm(false)} disabled={busy}>
                   Back to Approval
                 </button>
                 <button
@@ -452,43 +414,20 @@ export default function TicketDetailModal({
         </div>
       )}
 
-      {/* 2. PRINCIPAL ACTION PANEL */}
       {ticket.status === 'HOD Approved - Sent to Principal' && isPrincipal && (
         <div
+          className="card no-print"
           style={{
-            padding: 18,
-            borderRadius: 14,
             border: '1.5px solid rgba(55, 48, 163, 0.3)',
-            background: '#eef2ff',
-            marginBottom: 20
+            background: 'var(--primary-soft)'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
             <GraduationCap size={18} style={{ color: 'var(--primary)' }} aria-hidden="true" />
-            <div>
-              <h4 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
-                Office of the Principal — Executive Sanction
-              </h4>
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                Forwarded by {ticket.hodAction?.hodName || 'HOD'}. Review and dispatch to Facility Supervisor.
-              </div>
-            </div>
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: 'var(--ink)' }}>
+              Principal Sanction Desk
+            </h3>
           </div>
-
-          {ticket.hodAction?.remarks && (
-            <div
-              style={{
-                padding: '10px 12px',
-                borderRadius: 10,
-                background: '#ffffff',
-                border: '1px solid var(--line)',
-                marginBottom: 14,
-                fontSize: 12
-              }}
-            >
-              <strong>HOD Endorsement:</strong> {ticket.hodAction.remarks}
-            </div>
-          )}
 
           {!showPrincipalReject ? (
             <div>
@@ -507,13 +446,7 @@ export default function TicketDetailModal({
                   type="button"
                   onClick={() => setShowPrincipalReject(true)}
                   disabled={busy}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#dc2626',
-                    fontWeight: 700,
-                    fontSize: 12
-                  }}
+                  style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 700, fontSize: 12 }}
                 >
                   Reject Sanction
                 </button>
@@ -531,7 +464,7 @@ export default function TicketDetailModal({
                   }
                 >
                   <Zap size={14} aria-hidden="true" />
-                  {busy ? 'Sanctioning...' : 'Sanction & Dispatch to Facility Supervisor'}
+                  {busy ? 'Sanctioning...' : 'Sanction & Dispatch to Facility'}
                 </button>
               </div>
             </div>
@@ -539,7 +472,7 @@ export default function TicketDetailModal({
             <div>
               <div style={{ marginBottom: 14 }}>
                 <label htmlFor="prn-reject-reason" className="form-label" style={{ color: '#dc2626' }}>
-                  Reason for Executive Rejection (Optional)
+                  Rejection Reason (Optional)
                 </label>
                 <textarea
                   id="prn-reject-reason"
@@ -550,13 +483,8 @@ export default function TicketDetailModal({
                 />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <button
-                  type="button"
-                  className="btn small secondary"
-                  onClick={() => setShowPrincipalReject(false)}
-                  disabled={busy}
-                >
-                  Back to Sanction
+                <button type="button" className="btn small secondary" onClick={() => setShowPrincipalReject(false)} disabled={busy}>
+                  Back
                 </button>
                 <button
                   type="button"
@@ -579,30 +507,22 @@ export default function TicketDetailModal({
         </div>
       )}
 
-      {/* 3. FACILITY SUPERVISOR ACTION PANEL */}
       {isFacilitySupervisor &&
         (ticket.status === 'HOD Approved - Sent to Facility' ||
           ticket.status === 'Direct Request to Facility' ||
           ticket.status === 'Work in Progress') && (
           <div
+            className="card no-print"
             style={{
-              padding: 18,
-              borderRadius: 14,
               border: '1.5px solid rgba(180, 83, 9, 0.35)',
-              background: '#fffbeb',
-              marginBottom: 20
+              background: 'rgba(217, 119, 6, 0.08)'
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
               <Wrench size={18} style={{ color: '#b45309' }} aria-hidden="true" />
-              <div>
-                <h4 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
-                  Campus Estate &amp; Facility Execution
-                </h4>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  Authorized for field service. Mark Work in Progress and Resolved when completed.
-                </div>
-              </div>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: 'var(--ink)' }}>
+                Facility Execution Control
+              </h3>
             </div>
 
             {ticket.status !== 'Work in Progress' ? (
@@ -638,9 +558,9 @@ export default function TicketDetailModal({
               <div>
                 <div style={{ marginBottom: 14 }}>
                   <div style={{ fontSize: 12, color: '#0369a1', fontWeight: 700, marginBottom: 8 }}>
-                    Currently in Progress · Started {ticket.facilityAction?.startedAt || 'Today'}
+                    Work in Progress · Started {ticket.facilityAction?.startedAt || 'Today'}
                   </div>
-                  <label htmlFor="fac-notes" className="form-label">Service Completion &amp; Testing Notes</label>
+                  <label htmlFor="fac-notes" className="form-label">Resolution &amp; Completion Notes</label>
                   <textarea
                     id="fac-notes"
                     className="input"
@@ -672,10 +592,36 @@ export default function TicketDetailModal({
           </div>
         )}
 
-      {/* AUDIT LOG TIMELINE */}
-      <div>
-        <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--ink)', marginBottom: 10 }}>
-          Institutional Movement History
+      {/* Official Atria Requisition Form (Always rendered cleanly on View!) */}
+      <div className="card" style={{ padding: 18 }}>
+        <div
+          className="no-print"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 14,
+            gap: 10
+          }}
+        >
+          <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--muted)', letterSpacing: '0.04em' }}>
+            OFFICIAL REQUISITION FORM
+          </span>
+          <button type="button" className="btn small secondary" onClick={handlePrint}>
+            <Printer size={13} aria-hidden="true" />
+            Print Form
+          </button>
+        </div>
+
+        <div ref={slipContainerRef} style={{ overflowX: 'auto' }}>
+          <AtriaFormSlip data={ticket} settings={settings} />
+        </div>
+      </div>
+
+      {/* Audit Timeline (Hidden on print) */}
+      <div className="card no-print">
+        <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--ink)', marginBottom: 12 }}>
+          Workflow Timeline
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {ticket.timeline?.map((log, idx) => (
@@ -687,7 +633,7 @@ export default function TicketDetailModal({
                 gap: 10,
                 padding: '10px 14px',
                 borderRadius: 10,
-                background: '#f8fafc',
+                background: 'var(--surface-subtle)',
                 border: '1px solid var(--line)',
                 fontSize: 12
               }}
@@ -704,7 +650,7 @@ export default function TicketDetailModal({
                   by <strong>{log.by}</strong> ({log.role})
                 </div>
                 {log.notes && (
-                  <div style={{ marginTop: 4, color: '#475569' }}>
+                  <div style={{ marginTop: 4, color: 'var(--ink)' }}>
                     {log.notes}
                   </div>
                 )}
@@ -713,6 +659,6 @@ export default function TicketDetailModal({
           ))}
         </div>
       </div>
-    </ModalShell>
+    </div>
   );
 }

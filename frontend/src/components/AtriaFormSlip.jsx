@@ -1,13 +1,15 @@
 import React from 'react';
 
-export default function AtriaFormSlip({ data }) {
+export default function AtriaFormSlip({ data, settings }) {
   if (!data) return null;
 
   const totalRows = Math.max(6, data.items?.length || 0);
   const rows = Array.from({ length: totalRows }, (_, i) => data.items?.[i] || null);
+  const institutionTitle = (settings?.institutionName || 'Atria Institute of Technology').toUpperCase();
 
   return (
     <div
+      className="atria-slip-sheet"
       style={{
         background: '#ffffff',
         border: '1.5px solid #1e293b',
@@ -42,7 +44,7 @@ export default function AtriaFormSlip({ data }) {
 
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: 0.4 }}>
-            ATRIA INSTITUTE OF TECHNOLOGY
+            {institutionTitle}
           </div>
           <div style={{ fontSize: 11, marginTop: 2 }}>
             Anandanagar, Bengaluru – 560 024

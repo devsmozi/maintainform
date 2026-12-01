@@ -1,25 +1,65 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
+  Eye,
+  FileDown,
   FileText,
-  Plus,
-  Printer,
   Search,
+  Trash2,
   Wrench,
   XCircle
 } from 'lucide-react';
+import { FACILITY_CATEGORIES, PRIORITIES } from '../data/initialData';
+import AlertConfirmDialog from '../components/AlertConfirmDialog';
+
+function getStageProgress(status = '') {
+  if (status.startsWith('Rejected')) return { pct: 100, color: '#dc2626', label: status };
+  if (status === 'Resolved') return { pct: 100, color: '#15803d', label: '4/4 Resolved' };
+  if (status === 'Work in Progress') return { pct: 75, color: '#0369a1', label: '3/4 Work in Progress' };
+  if (status === 'HOD Approved - Sent to Facility' || status === 'Direct Request to Facility') {
+    return { pct: 55, color: '#b45309', label: '2/4 At Facility' };
+  }
+  if (status === 'HOD Approved - Sent to Principal') {
+    return { pct: 45, color: '#6d28d9', label: '2/4 At Principal' };
+  }
+  return { pct: 25, color: '#d97706', label: '1/4 At HOD' };
+}
+
+function downloadStaffCsv(rows) {
+  const headers = ['Ticket ID', 'Reference No', 'Date', 'Category', 'Priority', 'Status', 'Particulars', 'Location'];
+  const escape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `my-requisitions-${new Date().toISOString().split('T')[0]}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
 
 export default function StaffDashboard({
   currentUser,
+  settings,
   tickets,
-  onOpenNewRequest,
   onOpenTicket,
-  onOpenPrint
+  onDeleteTicket,
+  onDownloadPdf
 }) {
   const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterCategory, setFilterCategory] = useState('ALL');
+  const [filterPriority, setFilterPriority] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const activeCategories = settings?.categories?.length ? settings.categories : FACILITY_CATEGORIES;
 
   const myTickets = useMemo(() => {
     return tickets.filter((t) => t.requesterId === currentUser.employeeId);
@@ -56,6 +96,9 @@ export default function StaffDashboard({
       else if (filterStatus === 'RESOLVED') matchStatus = t.status === 'Resolved';
       else if (filterStatus === 'REJECTED') matchStatus = String(t.status || '').startsWith('Rejected');
 
+      const matchCat = filterCategory === 'ALL' || t.category === filterCategory;
+      const matchPriority = filterPriority === 'ALL' || t.priority === filterPriority;
+
       const matchQuery =
         !q ||
         t.id.toLowerCase().includes(q) ||
@@ -68,57 +111,54 @@ export default function StaffDashboard({
             it.location.toLowerCase().includes(q)
         );
 
-      return matchStatus && matchQuery;
+      return matchStatus && matchCat && matchPriority && matchQuery;
     });
-  }, [myTickets, filterStatus, searchQuery]);
+  }, [myTickets, filterStatus, filterCategory, filterPriority, searchQuery]);
 
   const statCards = [
-    { key: 'ALL', label: 'All My Requisitions', value: counts.total, color: '#3730a3', Icon: ClipboardList },
+    { key: 'ALL', label: 'All Requisitions', value: counts.total, color: '#3730a3', Icon: ClipboardList },
     { key: 'PENDING_HOD', label: 'Pending HOD Review', value: counts.pendingHod, color: '#b45309', Icon: Clock },
     { key: 'ACTIVE', label: 'Approved & In Facility', value: counts.active, color: '#0369a1', Icon: Wrench },
-    { key: 'RESOLVED', label: 'Resolved Cases', value: counts.resolved, color: '#15803d', Icon: CheckCircle2 }
+    { key: 'RESOLVED', label: 'Resolved', value: counts.resolved, color: '#15803d', Icon: CheckCircle2 }
   ];
 
   const filterTabs = [
     { id: 'ALL', label: `All (${counts.total})` },
     { id: 'PENDING_HOD', label: `At HOD (${counts.pendingHod})` },
-    { id: 'ACTIVE', label: `In Progress (${counts.active})` },
+    { id: 'ACTIVE', label: `In Facility (${counts.active})` },
     { id: 'RESOLVED', label: `Resolved (${counts.resolved})` },
     { id: 'REJECTED', label: `Rejected (${counts.rejected})` }
   ];
 
+  const handleExport = () => {
+    downloadStaffCsv(
+      filteredTickets.map((t) => [
+        t.id,
+        t.refNo,
+        t.date,
+        t.category,
+        t.priority,
+        t.status,
+        t.items?.map((it) => it.particulars).join('; ') || '',
+        t.items?.map((it) => it.location).join('; ') || ''
+      ])
+    );
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !onDeleteTicket) return;
+    setDeleting(true);
+    try {
+      await onDeleteTicket(deleteTarget.id);
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* Header Banner */}
-      <div
-        className="card"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 16
-        }}
-      >
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--primary)', letterSpacing: '0.04em' }}>
-            STAFF REQUISITION WORKSPACE
-          </div>
-          <h2 style={{ margin: '4px 0 4px', fontSize: 20, fontWeight: 800, color: 'var(--ink)' }}>
-            {currentUser.department}
-          </h2>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
-            Submit maintenance requisitions with official form preview and track departmental routing.
-          </p>
-        </div>
-
-        <button type="button" className="btn" onClick={onOpenNewRequest}>
-          <Plus size={16} aria-hidden="true" />
-          Raise Maintenance Requisition
-        </button>
-      </div>
-
-      {/* 4 Interactive Stat Cards */}
+      {/* 4 Interactive KPI Stat Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
         {statCards.map((st) => {
           const IconComp = st.Icon;
@@ -142,7 +182,7 @@ export default function StaffDashboard({
         })}
       </div>
 
-      {/* Filter Bar & Requisitions Table */}
+      {/* Filter Bar & Requisitions Ledger */}
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div
           style={{
@@ -169,7 +209,7 @@ export default function StaffDashboard({
                     padding: '6px 12px',
                     borderRadius: 9,
                     border: `1px solid ${active ? 'var(--primary)' : 'var(--line)'}`,
-                    background: active ? 'var(--primary-soft)' : '#ffffff',
+                    background: active ? 'var(--primary-soft)' : 'var(--surface)',
                     color: active ? 'var(--primary)' : 'var(--muted)',
                     fontWeight: 700,
                     fontSize: 12
@@ -181,27 +221,69 @@ export default function StaffDashboard({
             })}
           </div>
 
-          <div style={{ position: 'relative', width: 250 }}>
-            <input
-              type="text"
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <select
+              aria-label="Filter by category"
               className="input"
-              aria-label="Filter my requisitions"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ paddingLeft: 32, fontSize: 12, paddingTop: 7, paddingBottom: 7 }}
-            />
-            <Search
-              size={14}
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                left: 10,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--muted)',
-                pointerEvents: 'none'
-              }}
-            />
+              value={filterCategory}
+              onChange={(e) => setFilterCategory(e.target.value)}
+              style={{ width: 170, padding: '6px 9px', fontSize: 12 }}
+            >
+              <option value="ALL">All Categories</option>
+              {activeCategories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by priority"
+              className="input"
+              value={filterPriority}
+              onChange={(e) => setFilterPriority(e.target.value)}
+              style={{ width: 130, padding: '6px 9px', fontSize: 12 }}
+            >
+              <option value="ALL">All Priorities</option>
+              {PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+
+            <div style={{ position: 'relative', width: 210 }}>
+              <input
+                type="text"
+                className="input"
+                aria-label="Search my requisitions"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{ paddingLeft: 32, fontSize: 12, paddingTop: 6, paddingBottom: 6 }}
+              />
+              <Search
+                size={14}
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: 10,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--muted)',
+                  pointerEvents: 'none'
+                }}
+              />
+            </div>
+
+            <button
+              type="button"
+              className="btn small secondary"
+              onClick={handleExport}
+              disabled={filteredTickets.length === 0}
+            >
+              <Download size={13} aria-hidden="true" />
+              Export CSV
+            </button>
           </div>
         </div>
 
@@ -211,39 +293,29 @@ export default function StaffDashboard({
             <div>
               {myTickets.length === 0
                 ? 'No maintenance requisitions submitted yet.'
-                : 'No requisitions match the selected filter.'}
+                : 'No requisitions match the active filters.'}
             </div>
-            {myTickets.length === 0 && (
-              <button
-                type="button"
-                className="btn small"
-                onClick={onOpenNewRequest}
-                style={{ marginTop: 12 }}
-              >
-                <Plus size={14} aria-hidden="true" />
-                Create First Requisition
-              </button>
-            )}
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <table className="data-table">
               <thead>
-                <tr style={{ background: '#f8fafc', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>TICKET / REF</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>PARTICULARS &amp; LOCATION</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>PRIORITY</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>WORKFLOW STATUS</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)' }}>DATE</th>
-                  <th style={{ padding: '11px 16px', fontSize: 11, fontWeight: 800, color: 'var(--muted)', textAlign: 'right' }}>ACTIONS</th>
+                <tr>
+                  <th>TICKET / REF</th>
+                  <th>PARTICULARS &amp; LOCATION</th>
+                  <th>STAGE PROGRESS</th>
+                  <th>PRIORITY</th>
+                  <th>DATE</th>
+                  <th style={{ textAlign: 'right' }}>ACTIONS</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredTickets.map((t) => {
                   const isRejected = String(t.status || '').startsWith('Rejected');
+                  const stage = getStageProgress(t.status);
                   return (
-                    <tr key={t.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                      <td style={{ padding: '12px 16px', verticalAlign: 'top' }}>
+                    <tr key={t.id}>
+                      <td style={{ verticalAlign: 'top' }}>
                         <div className="mono" style={{ fontWeight: 800, color: 'var(--primary)', fontSize: 12.5 }}>
                           {t.id}
                         </div>
@@ -251,7 +323,7 @@ export default function StaffDashboard({
                           {t.refNo}
                         </div>
                       </td>
-                      <td style={{ padding: '12px 16px', verticalAlign: 'top' }}>
+                      <td style={{ verticalAlign: 'top' }}>
                         <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
                           {t.items?.[0]?.particulars}
                           {t.items?.length > 1 && (
@@ -271,7 +343,20 @@ export default function StaffDashboard({
                           </div>
                         )}
                       </td>
-                      <td style={{ padding: '12px 16px', verticalAlign: 'top' }}>
+                      <td style={{ verticalAlign: 'top', minWidth: 180 }}>
+                        <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
+                          {t.status}
+                        </span>
+                        <div style={{ marginTop: 6, height: 5, width: 140, borderRadius: 999, background: 'var(--surface-subtle)', overflow: 'hidden' }}>
+                          <div style={{ width: `${stage.pct}%`, height: '100%', background: stage.color, borderRadius: 999 }} />
+                        </div>
+                        {t.facilityAction?.assignedTechnician && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>
+                            Assigned: {t.facilityAction.assignedTechnician}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ verticalAlign: 'top' }}>
                         <span
                           style={{
                             fontSize: 11,
@@ -295,30 +380,36 @@ export default function StaffDashboard({
                           {t.priority}
                         </span>
                       </td>
-                      <td style={{ padding: '12px 16px', verticalAlign: 'top' }}>
-                        <span className={`status-pill ${t.status.toLowerCase().replace(/\s+/g, '-')}`}>
-                          {t.status}
-                        </span>
-                      </td>
-                      <td style={{ padding: '12px 16px', verticalAlign: 'top', color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
+                      <td style={{ verticalAlign: 'top', color: 'var(--muted)', fontSize: 12 }} className="tabular-nums">
                         {t.date}
                       </td>
-                      <td style={{ padding: '12px 16px', verticalAlign: 'top', textAlign: 'right' }}>
+                      <td style={{ verticalAlign: 'top', textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: 6 }}>
                           <button
                             type="button"
                             className="btn small secondary"
                             onClick={() => onOpenTicket(t)}
                           >
-                            Track
+                            <Eye size={13} aria-hidden="true" />
+                            View
                           </button>
                           <button
                             type="button"
                             className="btn small secondary"
-                            onClick={() => onOpenPrint(t)}
-                            aria-label={`Print official slip for ${t.id}`}
+                            style={{ color: 'var(--danger)' }}
+                            onClick={() => setDeleteTarget(t)}
+                            aria-label={`Delete requisition ${t.id}`}
                           >
-                            <Printer size={13} aria-hidden="true" />
+                            <Trash2 size={13} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn small secondary"
+                            onClick={() => onDownloadPdf && onDownloadPdf(t)}
+                            aria-label={`Save PDF for ${t.id}`}
+                          >
+                            <FileDown size={13} aria-hidden="true" />
+                            Save PDF
                           </button>
                         </div>
                       </td>
@@ -330,6 +421,19 @@ export default function StaffDashboard({
           </div>
         )}
       </div>
+
+      <AnimatePresence>
+        {deleteTarget && (
+          <AlertConfirmDialog
+            title="Delete Requisition?"
+            message={`This will permanently remove requisition ${deleteTarget.id} (${deleteTarget.items?.[0]?.particulars || ''}).`}
+            confirmLabel="Delete"
+            busy={deleting}
+            onConfirm={handleConfirmDelete}
+            onCancel={() => !deleting && setDeleteTarget(null)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

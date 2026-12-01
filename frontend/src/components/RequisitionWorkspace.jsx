@@ -1,48 +1,84 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, ArrowRight, Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FileDown, Plus, Printer, Trash2 } from 'lucide-react';
 import { DEPARTMENTS, FACILITY_CATEGORIES, PRIORITIES } from '../data/initialData';
 import AtriaFormSlip from './AtriaFormSlip';
-import ModalShell from './ModalShell';
+import { printSlipElement } from '../utils/printSlip';
+import { downloadRequisitionPdf } from '../utils/pdfSlip';
 
 const EASE_OUT = [0.23, 1, 0.32, 1];
 
-export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
+export default function RequisitionWorkspace({
+  currentUser,
+  settings,
+  initialDraft = null,
+  onCancel,
+  onSubmit
+}) {
   const isPrincipal = currentUser.role === 'PRINCIPAL' || currentUser.role === 'ADMIN';
+  const activeDepartments = settings?.departments?.length ? settings.departments : DEPARTMENTS;
+  const activeCategories = settings?.categories?.length ? settings.categories : FACILITY_CATEGORIES;
 
   const [step, setStep] = useState('EDIT');
   const [department, setDepartment] = useState(
-    isPrincipal ? 'Administration & Central Library' : currentUser.department || DEPARTMENTS[0]
+    initialDraft?.department ||
+      (isPrincipal ? activeDepartments[0] : currentUser.department || activeDepartments[0])
   );
-  const [category, setCategory] = useState(FACILITY_CATEGORIES[0]);
-  const [priority, setPriority] = useState('Normal');
-  const [mobile, setMobile] = useState(currentUser.mobile || '');
+  const [category, setCategory] = useState(
+    initialDraft?.category && activeCategories.includes(initialDraft.category)
+      ? initialDraft.category
+      : activeCategories[0]
+  );
+  const [priority, setPriority] = useState(
+    initialDraft?.priority || settings?.defaultPriority || 'Normal'
+  );
+  const [mobile, setMobile] = useState(initialDraft?.requesterMobile || currentUser.mobile || '');
   const [signature, setSignature] = useState(currentUser.name || '');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const slipRef = React.useRef(null);
+
   const [draftMeta] = useState(() => {
     const todayStr = new Date().toISOString().split('T')[0];
-    const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const nowTime = new Date().toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
     return {
       todayStr,
       raisedAt: `${todayStr} ${nowTime}`
     };
   });
 
-  const [items, setItems] = useState([
-    {
-      sn: 1,
-      particulars: '',
-      issue: '',
-      location: '',
-      qty: '1',
-      remarks: ''
+  const [items, setItems] = useState(() => {
+    if (initialDraft?.items?.length) {
+      return initialDraft.items.map((it, idx) => ({
+        sn: idx + 1,
+        particulars: it.particulars || '',
+        issue: it.issue || '',
+        location: it.location || '',
+        qty: it.qty || '1',
+        remarks: it.remarks || ''
+      }));
     }
-  ]);
+    return [
+      {
+        sn: 1,
+        particulars: '',
+        issue: '',
+        location: '',
+        qty: '1',
+        remarks: ''
+      }
+    ];
+  });
 
   const deptPrefix = department.split(' ')[0].replace(/[^A-Za-z]/g, '') || 'GEN';
-  const previewRef = `Atria/${deptPrefix}/2026-27/NEW`;
+  const refPrefix = settings?.referencePrefix || 'Atria';
+  const academicYear = settings?.academicYear || '2026-27';
+  const previewRef = `${refPrefix}/${deptPrefix}/${academicYear}/NEW`;
 
   const handleItemChange = (index, field, value) => {
     setItems((prev) => {
@@ -141,33 +177,77 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
   };
 
   return (
-    <ModalShell onClose={onClose} labelledBy="req-modal-title" maxWidth={880}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12 }}>
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--primary)' }}>
-            {step === 'EDIT' ? 'STEP 1 OF 2 · FILL REQUISITION' : 'STEP 2 OF 2 · OFFICIAL FORM PREVIEW'}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 960, margin: '0 auto' }}>
+      {/* Workspace Header Bar */}
+      <div
+        className="card no-print"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          padding: '16px 20px'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button type="button" className="btn small secondary" onClick={onCancel} disabled={submitting}>
+            <ArrowLeft size={14} aria-hidden="true" />
+            Back
+          </button>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--primary)' }}>
+              {step === 'EDIT' ? 'STEP 1 OF 2 · FILL REQUISITION' : 'STEP 2 OF 2 · OFFICIAL FORM PREVIEW'}
+            </div>
+            <h2 style={{ margin: '2px 0 0', fontSize: 18, fontWeight: 800, color: 'var(--ink)' }}>
+              {step === 'PREVIEW'
+                ? 'Official Requisition Form Preview'
+                : isPrincipal
+                ? 'Direct Facility Work Order'
+                : initialDraft
+                ? 'Re-raise Maintenance Requisition'
+                : 'New Maintenance Requisition'}
+            </h2>
           </div>
-          <h2 id="req-modal-title" style={{ margin: '4px 0 0', fontSize: 19, fontWeight: 800 }}>
-            {step === 'PREVIEW'
-              ? 'Review Exact Requisition Form Before Submission'
-              : isPrincipal
-              ? 'Raise Direct Facility Work Order'
-              : 'Raise Maintenance Requisition'}
-          </h2>
         </div>
-        <button type="button" className="btn small secondary" onClick={onClose} aria-label="Close Requisition Modal">
-          <X size={14} aria-hidden="true" />
-          Close
-        </button>
+
+        <div style={{ display: 'inline-flex', padding: 3, background: 'var(--surface-subtle)', borderRadius: 'var(--radius-md)', gap: 2 }}>
+          <span
+            style={{
+              padding: '5px 11px',
+              borderRadius: 7,
+              fontSize: 11.5,
+              fontWeight: 700,
+              background: step === 'EDIT' ? 'var(--surface)' : 'transparent',
+              color: step === 'EDIT' ? 'var(--ink)' : 'var(--muted)'
+            }}
+          >
+            1. Details
+          </span>
+          <span
+            style={{
+              padding: '5px 11px',
+              borderRadius: 7,
+              fontSize: 11.5,
+              fontWeight: 700,
+              background: step === 'PREVIEW' ? 'var(--surface)' : 'transparent',
+              color: step === 'PREVIEW' ? 'var(--ink)' : 'var(--muted)'
+            }}
+          >
+            2. Form Preview
+          </span>
+        </div>
       </div>
 
+      {/* Main Workspace Body */}
       <AnimatePresence mode="wait" initial={false}>
         {step === 'EDIT' ? (
           <motion.form
             key="edit-step"
-            initial={{ opacity: 0, x: -12 }}
+            className="card"
+            initial={{ opacity: 0, x: -10 }}
             animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -12 }}
+            exit={{ opacity: 0, x: -10 }}
             transition={{ duration: 0.18, ease: EASE_OUT }}
             onSubmit={handleGoToPreview}
           >
@@ -190,7 +270,7 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginBottom: 20 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, marginBottom: 20 }}>
               <div>
                 <label htmlFor="req-dept" className="form-label">Department / Section</label>
                 {isPrincipal ? (
@@ -201,7 +281,7 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
                     onChange={(e) => setDepartment(e.target.value)}
                     required
                   >
-                    {DEPARTMENTS.map((dept) => (
+                    {activeDepartments.map((dept) => (
                       <option key={dept} value={dept}>
                         {dept}
                       </option>
@@ -214,7 +294,7 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
                     className="input"
                     value={department}
                     readOnly
-                    style={{ background: '#f8fafc', fontWeight: 700 }}
+                    style={{ background: 'var(--surface-subtle)', fontWeight: 700 }}
                   />
                 )}
               </div>
@@ -228,7 +308,7 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
                   onChange={(e) => setCategory(e.target.value)}
                   required
                 >
-                  {FACILITY_CATEGORIES.map((cat) => (
+                  {activeCategories.map((cat) => (
                     <option key={cat} value={cat}>
                       {cat}
                     </option>
@@ -252,9 +332,9 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
                           flex: 1,
                           padding: '8px 10px',
                           borderRadius: 9,
-                          border: `1.5px solid ${isSel ? color : '#cbd5e1'}`,
-                          background: isSel ? color : '#ffffff',
-                          color: isSel ? '#ffffff' : '#334155',
+                          border: `1.5px solid ${isSel ? color : 'var(--input-border)'}`,
+                          background: isSel ? color : 'var(--surface)',
+                          color: isSel ? '#ffffff' : 'var(--ink)',
                           fontWeight: 700,
                           fontSize: 12
                         }}
@@ -297,11 +377,7 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
                 <span className="form-label" style={{ margin: 0 }}>
                   Tabulated Facility Items
                 </span>
-                <button
-                  type="button"
-                  className="btn small secondary"
-                  onClick={addItemRow}
-                >
+                <button type="button" className="btn small secondary" onClick={addItemRow}>
                   <Plus size={13} aria-hidden="true" />
                   Add Row
                 </button>
@@ -315,7 +391,7 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
                       border: '1px solid var(--line)',
                       borderRadius: 12,
                       padding: 14,
-                      background: '#f8fafc'
+                      background: 'var(--surface-subtle)'
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -344,7 +420,7 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
                       )}
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '2fr 1.2fr 0.8fr', gap: 10, marginBottom: 10 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 10 }}>
                       <div>
                         <label htmlFor={`item-part-${idx}`} className="form-label">Particulars</label>
                         <input
@@ -380,7 +456,7 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 10 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
                       <div>
                         <label htmlFor={`item-issue-${idx}`} className="form-label">Nature of the Issue</label>
                         <input
@@ -408,12 +484,12 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 22 }}>
-              <button type="button" className="btn secondary" onClick={onClose}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button type="button" className="btn secondary" onClick={onCancel}>
                 Cancel
               </button>
               <button type="submit" className="btn">
-                Preview Exact Form
+                Preview Official Form
                 <ArrowRight size={14} aria-hidden="true" />
               </button>
             </div>
@@ -421,31 +497,58 @@ export default function RequisitionModal({ currentUser, onClose, onSubmit }) {
         ) : (
           <motion.div
             key="preview-step"
-            initial={{ opacity: 0, x: 12 }}
+            className="card"
+            initial={{ opacity: 0, x: 10 }}
             animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 12 }}
+            exit={{ opacity: 0, x: 10 }}
             transition={{ duration: 0.18, ease: EASE_OUT }}
           >
-            <div style={{ marginBottom: 18 }}>
-              <AtriaFormSlip data={previewTicketData} />
+            <div ref={slipRef} style={{ marginBottom: 18 }}>
+              <AtriaFormSlip data={previewTicketData} settings={settings} />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div className="no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <button type="button" className="btn secondary" onClick={() => setStep('EDIT')} disabled={submitting}>
                 <ArrowLeft size={14} aria-hidden="true" />
                 Back to Edit
               </button>
-              <button type="button" className="btn" onClick={handleFinalSubmit} disabled={submitting}>
-                {submitting
-                  ? 'Submitting...'
-                  : isPrincipal
-                  ? 'Confirm & Dispatch to Facility Supervisor'
-                  : 'Confirm & Submit to HOD'}
-              </button>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => downloadRequisitionPdf(previewTicketData, settings)}
+                  disabled={submitting}
+                >
+                  <FileDown size={14} aria-hidden="true" />
+                  Save PDF
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => {
+                    if (window.self !== window.top) {
+                      downloadRequisitionPdf(previewTicketData, settings);
+                    } else {
+                      printSlipElement(slipRef.current?.querySelector('.atria-slip-sheet'), previewRef);
+                    }
+                  }}
+                  disabled={submitting}
+                >
+                  <Printer size={14} aria-hidden="true" />
+                  Print Preview
+                </button>
+                <button type="button" className="btn" onClick={handleFinalSubmit} disabled={submitting}>
+                  {submitting
+                    ? 'Submitting...'
+                    : isPrincipal
+                    ? 'Confirm & Dispatch to Facility Supervisor'
+                    : 'Confirm & Submit to HOD'}
+                </button>
+              </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
-    </ModalShell>
+    </div>
   );
 }

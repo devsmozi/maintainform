@@ -18,6 +18,6 @@ router.post('/', requireRoles('STAFF', 'PRINCIPAL', 'ADMIN'), createTicket);
 router.patch('/:id/hod-decision', requireRoles('HOD', 'ADMIN'), hodDecision);
 router.patch('/:id/principal-decision', requireRoles('PRINCIPAL', 'ADMIN'), principalDecision);
 router.patch('/:id/facility-status', requireRoles('FACILITY_SUPERVISOR', 'ADMIN'), facilityStatusUpdate);
-router.delete('/:id', requireRoles('ADMIN'), deleteTicket);
+router.delete('/:id', requireRoles('STAFF', 'ADMIN'), deleteTicket);
 
 export default router;
